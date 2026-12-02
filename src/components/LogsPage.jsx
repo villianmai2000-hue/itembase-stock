@@ -25,6 +25,14 @@ export default function LogsPage({ logs, items, currentUser, onDeleteLog }) {
   const isAdmin = currentUser === 'ยุทธการ คำกลอน';
 
   const filteredLogs = logs.filter(log => {
+    // Exclude tool logs — tools have their own dedicated repair/status history
+    if (
+      log.referenceType === 'tool' ||
+      String(log.type || '').startsWith('tool_') ||
+      String(log.itemId || '').toUpperCase().startsWith('TL-')
+    ) {
+      return false;
+    }
     if (filterType && log.type !== filterType) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
@@ -95,10 +103,6 @@ export default function LogsPage({ logs, items, currentUser, onDeleteLog }) {
             <option value="out">เบิกจ่ายทั่วไป (Stock Out)</option>
             <option value="move">ย้ายสถานที่จัดเก็บ (Move)</option>
             <option value="add">ลงทะเบียนใหม่ (New Item)</option>
-            <option value="tool_add">ลงทะเบียนเครื่องมือช่าง</option>
-            <option value="tool_repair">ส่งซ่อมเครื่องมือช่าง</option>
-            <option value="tool_status">เปลี่ยนสถานะเครื่องมือช่าง</option>
-            <option value="tool_return">รับคืน / ซ่อมเสร็จเครื่องมือ</option>
           </select>
         </div>
 

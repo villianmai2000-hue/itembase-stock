@@ -796,6 +796,26 @@ export default function App() {
     }
   };
 
+  const handleDeleteToolHistory = async (toolId, historyId) => {
+    try {
+      const res = await fetch(`/api/tools/${encodeURIComponent(toolId)}/history/${encodeURIComponent(historyId)}`, {
+        method: 'DELETE',
+        headers: { 'x-user-name': encodeURIComponent(currentUser) }
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || 'ลบรายการประวัติไม่สำเร็จ');
+      if (result && result.tool) {
+        setTools(prev => prev.map(t => t.id.toLowerCase() === toolId.toLowerCase() ? result.tool : t));
+        setToolForStatus(prev => (prev && prev.id.toLowerCase() === toolId.toLowerCase() ? result.tool : prev));
+      }
+      showToast('ลบรายการประวัติการซ่อม/สถานะเรียบร้อยแล้ว');
+      loadData();
+    } catch (err) {
+      console.error('handleDeleteToolHistory error:', err);
+      showToast(err.message, 'error');
+    }
+  };
+
   const handleDeleteTool = async (toolId) => {
     if (!confirm('คุณต้องการลบรายการเครื่องมือช่างนี้ออกจากทะเบียนใช่หรือไม่?')) return;
     setTools(prev => prev.filter(t => t.id.toLowerCase() !== toolId.toLowerCase()));
@@ -1361,13 +1381,14 @@ export default function App() {
           setIsToolStatusModalOpen(false);
           setToolForStatus(null);
         }}
-        tool={toolForStatus}
+        tool={toolForStatus ? (tools.find(t => t.id === toolForStatus.id) || toolForStatus) : null}
         initialTab={toolStatusInitialTab}
         allTools={tools}
         locations={locations}
         teamMembers={teamMembers}
         currentUser={currentUser}
         onUpdateStatus={handleUpdateToolStatus}
+        onDeleteHistoryEntry={handleDeleteToolHistory}
       />
 
       {/* QR Scanner & Check-in Modal (Audit, In, Out, Move, and Tools) */}

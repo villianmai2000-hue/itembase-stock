@@ -14,7 +14,8 @@ import {
   History,
   ArrowRight,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  Trash2
 } from 'lucide-react';
 import {
   TOOL_STATUS_MAP,
@@ -34,11 +35,14 @@ export default function ToolStatusModal({
   locations = [],
   teamMembers = [],
   currentUser,
-  onUpdateStatus
+  onUpdateStatus,
+  onDeleteHistoryEntry
 }) {
   const todayStr = new Date().toISOString().slice(0, 10);
+  const canDeleteHistory = (currentUser || '').replace(/\s+/g, ' ').trim() === 'ยุทธการ คำกลอน';
 
   const [activeTab, setActiveTab] = useState(initialTab);
+  const [deletingHistoryId, setDeletingHistoryId] = useState(null);
   const [targetStatus, setTargetStatus] = useState('usable');
   const [location, setLocation] = useState('');
   const [holder, setHolder] = useState('');
@@ -90,7 +94,7 @@ export default function ToolStatusModal({
     setActualRepairCost(tool.repairEstimatedCost || '');
     setNote('');
     setError('');
-  }, [isOpen, tool, initialTab, locations, currentUser]);
+  }, [isOpen, tool?.id, initialTab]);
 
   if (!isOpen || !tool) return null;
 
@@ -530,6 +534,13 @@ export default function ToolStatusModal({
           ) : (
             /* HISTORY TIMELINE TAB */
             <div className="space-y-3">
+              {canDeleteHistory && historyList.length > 0 && (
+                <div className="text-[11px] flex items-center gap-1.5 text-orange-700 bg-orange-50 border border-orange-200 px-3 py-1.5 rounded-lg">
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>สิทธิ์ผู้ควบคุมระบบ (ยุทธการ คำกลอน): สามารถกดลบรายการประวัติได้</span>
+                </div>
+              )}
+
               {historyList.length === 0 ? (
                 <div className="text-center py-10 text-xs text-slate-400">
                   ยังไม่มีประวัติการเปลี่ยนแปลงสถานะสำหรับเครื่องนี้
@@ -538,6 +549,7 @@ export default function ToolStatusModal({
                 historyList.map((entry, idx) => {
                   const toInfo = TOOL_STATUS_MAP[entry.toStatus] || TOOL_STATUS_MAP.usable;
                   const fromInfo = entry.fromStatus ? TOOL_STATUS_MAP[entry.fromStatus] : null;
+                  const isDeletingThis = deletingHistoryId === entry.id;
                   return (
                     <div key={entry.id || idx} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -554,9 +566,34 @@ export default function ToolStatusModal({
                             {toInfo.label}
                           </span>
                         </div>
-                        <span className="text-[11px] font-mono text-slate-400">
-                          {formatThaiDateTime(entry.timestamp)}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-mono text-slate-400">
+                            {formatThaiDateTime(entry.timestamp)}
+                          </span>
+                          {canDeleteHistory && onDeleteHistoryEntry && entry.id && (
+                            <button
+                              type="button"
+                              disabled={isDeletingThis}
+                              onClick={async () => {
+                                if (!window.confirm('ต้องการลบรายการประวัติการซ่อม/สถานะนี้ใช่หรือไม่?')) return;
+                                setDeletingHistoryId(entry.id);
+                                try {
+                                  await onDeleteHistoryEntry(tool.id, entry.id);
+                                } finally {
+                                  setDeletingHistoryId(null);
+                                }
+                              }}
+                              className="p-1 rounded-lg text-red-400 hover:text-red-600 hover:bg-red-50 transition disabled:opacity-40"
+                              title="ลบรายการประวัตินี้ (เฉพาะ ยุทธการ คำกลอน)"
+                            >
+                              {isDeletingThis ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {entry.repairShop && (

@@ -741,10 +741,13 @@ app.post('/api/items/:id/transaction', (req, res) => {
   }
 });
 
-// Get all logs
+// Get all logs (inventory materials only — excludes tools which have their own repair/status history)
 app.get('/api/logs', (req, res) => {
   const db = readDb();
-  res.json(db.inventory_logs || []);
+  const logs = (db.inventory_logs || []).filter(
+    l => l.referenceType !== 'tool' && !String(l.type || '').startsWith('tool_') && !String(l.itemId || '').toUpperCase().startsWith('TL-')
+  );
+  res.json(logs);
 });
 
 // Delete a single log entry (admin only)
@@ -2188,28 +2191,6 @@ app.post('/api/tools', uploadAny, async (req, res) => {
 
     db.tools.unshift(newTool);
 
-    const logNoteParts = [`ลงทะเบียนเครื่องมือช่าง [${cleanToolType}] สถานะ: ${TOOL_STATUS_THAI[cleanStatus]}`];
-    if (cleanStatus === 'in_repair' && newTool.repairShop) logNoteParts.push(`ส่งซ่อมที่: ${newTool.repairShop}`);
-    if (cleanStatus === 'in_use' && newTool.holder) logNoteParts.push(`ผู้เบิก: ${newTool.holder}`);
-    if (newTool.issueDescription) logNoteParts.push(`อาการ: ${newTool.issueDescription}`);
-
-    db.inventory_logs.unshift({
-      id: `LOG-${Date.now().toString().slice(-6)}`,
-      itemId: id,
-      itemName: newTool.name,
-      type: 'tool_add',
-      changeQty: 1,
-      balanceQty: 1,
-      location: newTool.repairShop ? `ร้านซ่อม: ${newTool.repairShop}` : toolLocation,
-      gps: parsedGps,
-      previousLocation: '-',
-      referenceType: 'tool',
-      referenceId: id,
-      user: actingUser,
-      note: logNoteParts.join(' | '),
-      timestamp: nowIso
-    });
-
     saveDb(db);
     res.status(201).json(newTool);
   } catch (err) {
@@ -2335,32 +2316,6 @@ app.put('/api/tools/:id', uploadAny, async (req, res) => {
           ? `เปลี่ยนสถานะจาก "${TOOL_STATUS_THAI[current.status] || current.status}" เป็น "${TOOL_STATUS_THAI[newStatus]}"`
           : 'แก้ไขข้อมูลเครื่องมือช่าง',
         user: actingUser,
-        timestamp: nowIso
-      });
-
-      const logNoteParts = [
-        statusChanged
-          ? `เปลี่ยนสถานะเครื่องมือ: ${TOOL_STATUS_THAI[current.status] || current.status} → ${TOOL_STATUS_THAI[newStatus]}`
-          : 'แก้ไขข้อมูลเครื่องมือช่าง'
-      ];
-      if (newRepairShop) logNoteParts.push(`ร้านซ่อม: ${newRepairShop}`);
-      if (newHolder) logNoteParts.push(`ผู้เบิก: ${newHolder}`);
-      if (newIssue) logNoteParts.push(`อาการ: ${newIssue}`);
-
-      db.inventory_logs.unshift({
-        id: `LOG-${Date.now().toString().slice(-6)}`,
-        itemId: current.id,
-        itemName: name !== undefined ? name.trim() : current.name,
-        type: newStatus === 'in_repair' ? 'tool_repair' : 'tool_status',
-        changeQty: 0,
-        balanceQty: 1,
-        location: newRepairShop ? `ร้านซ่อม: ${newRepairShop}` : newLocation,
-        gps: parsedGps,
-        previousLocation: current.location,
-        referenceType: 'tool',
-        referenceId: current.id,
-        user: actingUser,
-        note: logNoteParts.join(' | '),
         timestamp: nowIso
       });
     }
@@ -2495,40 +2450,42 @@ app.post('/api/tools/:id/status', (req, res) => {
       updatedBy: actingUser
     };
 
-    const logParts = [`${TOOL_STATUS_THAI[oldStatus] || oldStatus} → ${TOOL_STATUS_THAI[status]}`];
-    if (nextRepairShop) logParts.push(`ส่งซ่อมที่: ${nextRepairShop}`);
-    if (nextHolder) logParts.push(`ผู้เบิก: ${nextHolder}`);
-    if (nextIssue) logParts.push(`อาการ: ${nextIssue}`);
-    if (costRecorded) logParts.push(`ค่าซ่อม: ${costRecorded} บาท`);
-    if (note && note.trim()) logParts.push(note.trim());
-
-    let logType = 'tool_status';
-    if (status === 'in_repair') logType = 'tool_repair';
-    else if (status === 'usable' && (oldStatus === 'in_use' || oldStatus === 'in_repair')) logType = 'tool_return';
-
-    db.inventory_logs.unshift({
-      id: `LOG-${Date.now().toString().slice(-6)}`,
-      itemId: current.id,
-      itemName: current.name,
-      type: logType,
-      changeQty: 0,
-      balanceQty: 1,
-      location: nextRepairShop ? `ร้านซ่อม: ${nextRepairShop}` : newLocation,
-      gps: current.gps || null,
-      previousLocation: current.location,
-      referenceType: 'tool',
-      referenceId: current.id,
-      user: actingUser,
-      note: logParts.join(' | '),
-      timestamp: nowIso
-    });
-
     saveDb(db);
     res.json({ message: 'อัปเดตสถานะเครื่องมือช่างสำเร็จ', tool: db.tools[index] });
   } catch (err) {
     console.error('Error updating tool status:', err);
     res.status(500).json({ error: 'เกิดข้อผิดพลาดในการเปลี่ยนสถานะเครื่องมือ' });
   }
+});
+
+// Delete a single repair/status history entry from a tool (exclusively for ยุทธการ คำกลอน)
+app.delete('/api/tools/:id/history/:historyId', (req, res) => {
+  const requester = getRequesterName(req);
+  if (normalizeName(requester) !== normalizeName('ยุทธการ คำกลอน')) {
+    return res.status(403).json({ error: 'สงวนสิทธิ์การลบประวัติการซ่อม/สถานะเฉพาะ ยุทธการ คำกลอน เท่านั้น' });
+  }
+
+  const db = readDb();
+  if (!Array.isArray(db.tools)) db.tools = [];
+
+  const toolId = req.params.id;
+  const historyId = req.params.historyId;
+  const toolIndex = db.tools.findIndex(t => t.id.toLowerCase() === toolId.toLowerCase());
+  if (toolIndex === -1) {
+    return res.status(404).json({ error: 'ไม่พบเครื่องมือช่างในระบบ' });
+  }
+
+  const tool = db.tools[toolIndex];
+  const history = Array.isArray(tool.history) ? tool.history : [];
+  const hIdx = history.findIndex(h => String(h.id) === String(historyId));
+  if (hIdx === -1) {
+    return res.status(404).json({ error: 'ไม่พบรายการประวัติที่ต้องการลบ' });
+  }
+
+  history.splice(hIdx, 1);
+  tool.history = history;
+  saveDb(db);
+  res.json({ message: 'ลบรายการประวัติการซ่อม/สถานะเรียบร้อยแล้ว', tool });
 });
 
 // Delete tool
@@ -2548,13 +2505,6 @@ app.delete('/api/tools/:id', (req, res) => {
 // ----------------------------------------------------
 // LOGS & BACKUP API (ประวัติและการสำรองข้อมูล)
 // ----------------------------------------------------
-
-
-// Get all logs
-app.get('/api/logs', (req, res) => {
-  const db = readDb();
-  res.json(db.inventory_logs || []);
-});
 
 // Export full backup JSON
 app.get('/api/export', (req, res) => {
