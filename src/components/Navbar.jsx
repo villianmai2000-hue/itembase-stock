@@ -15,7 +15,8 @@ import {
   ShieldCheck,
   Lock,
   Smartphone,
-  RotateCw
+  RotateCw,
+  Wrench
 } from 'lucide-react';
 
 export default function Navbar({ 
@@ -25,6 +26,7 @@ export default function Navbar({
   authUser,
   onLogout,
   lowStockCount,
+  toolsAlertCount = 0,
   branding = {},
   openAddModal,
   openScanModal,
@@ -48,6 +50,13 @@ export default function Navbar({
       icon: Boxes, 
       badge: lowStockCount > 0 ? lowStockCount : null,
       badgeColor: 'bg-red-500'
+    },
+    { 
+      id: 'tools', 
+      label: 'เครื่องมือช่าง', 
+      icon: Wrench, 
+      badge: toolsAlertCount > 0 ? toolsAlertCount : null,
+      badgeColor: 'bg-amber-500'
     },
     { id: 'logs', label: 'ประวัติเบิก-คืน', icon: History },
     ...(isAdmin ? [{ 
@@ -98,7 +107,7 @@ export default function Navbar({
                 <button
                   key={item.id}
                   onClick={() => setActiveTab(item.id)}
-                  className={`relative flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium transition-all ${
+                  className={`relative flex items-center gap-1.5 px-2.5 lg:px-3 py-2 rounded-lg text-xs lg:text-sm font-medium whitespace-nowrap transition-all ${
                     isActive
                       ? 'bg-orange-500 text-white shadow-md shadow-orange-500/30'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -265,7 +274,7 @@ export default function Navbar({
                     <span>{item.label}</span>
                   </div>
                   {item.badge && (
-                    <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-red-500 text-white">
+                    <span className={`px-2 py-0.5 text-xs font-bold rounded-full text-white ${item.badgeColor || 'bg-red-500'}`}>
                       {item.badge}
                     </span>
                   )}

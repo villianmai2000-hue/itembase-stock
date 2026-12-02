@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Printer, QrCode, Check, Download, Layers } from 'lucide-react';
 
 export default function QRPrintModal({ 
@@ -8,6 +8,12 @@ export default function QRPrintModal({
   singleItem 
 }) {
   const [printAll, setPrintAll] = useState(!singleItem);
+
+  useEffect(() => {
+    if (isOpen) {
+      setPrintAll(!singleItem);
+    }
+  }, [isOpen, singleItem]);
 
   if (!isOpen) return null;
 
@@ -101,7 +107,7 @@ export default function QRPrintModal({
                 {/* Text Details */}
                 <div className="flex-1 min-w-0">
                   <div className="text-[10px] font-bold text-orange-600 uppercase tracking-wide">
-                    ItemBase • สติ๊กเกอร์พัสดุ
+                    {item.toolType ? 'ItemBase • สติ๊กเกอร์เครื่องมือช่าง' : 'ItemBase • สติ๊กเกอร์พัสดุ'}
                   </div>
                   <div className="font-mono text-xs font-black text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded inline-block my-0.5">
                     {item.id}
@@ -110,7 +116,7 @@ export default function QRPrintModal({
                     {item.name}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-1 truncate">
-                    หมวด: {item.category}
+                    {item.toolType ? `กลุ่ม: ${item.toolType}` : `หมวด: ${item.category}`}
                   </div>
                   <div className="text-[10px] text-slate-600 font-medium truncate">
                     ที่เก็บ: {item.location}

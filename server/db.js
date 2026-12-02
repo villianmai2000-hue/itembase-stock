@@ -228,7 +228,8 @@ const defaultSeed = {
       note: "เบิกไปใช้ในงาน: เทคานชั้น 2 อาคาร A และตรวจการเข้าแบบ",
       timestamp: new Date().toISOString()
     }
-  ]
+  ],
+  tools: []
 };
 
 // Generate QR Code data URL
@@ -557,9 +558,11 @@ function saveLocalDb(data) {
 // Read DB (Memory -> Cloud/Local)
 export function readDb() {
   if (cachedDb) {
+    if (!Array.isArray(cachedDb.tools)) cachedDb.tools = [];
     return cachedDb;
   }
   cachedDb = readLocalDb();
+  if (!Array.isArray(cachedDb.tools)) cachedDb.tools = [];
   return cachedDb;
 }
 
@@ -661,6 +664,10 @@ export async function initDatabase() {
     }
   }
 
+  if (!Array.isArray(data.tools)) {
+    data.tools = [];
+  }
+
   cachedDb = data;
 
   // Ensure QR codes exist
@@ -668,6 +675,12 @@ export async function initDatabase() {
   for (let item of data.items) {
     if (!item.qrCode) {
       item.qrCode = await generateQRCode(item.id);
+      modified = true;
+    }
+  }
+  for (let tool of data.tools) {
+    if (!tool.qrCode) {
+      tool.qrCode = await generateQRCode(tool.id);
       modified = true;
     }
   }
@@ -834,6 +847,7 @@ export function getDbStatus() {
     provider,
     persistent: isCloud,
     itemCount: cachedDb ? (cachedDb.items?.length || 0) : 0,
+    toolCount: cachedDb ? (cachedDb.tools?.length || 0) : 0,
     hasMongoUri: !!uri,
     mongoUriMasked: maskMongoUri(uri),
     mongoDbName: process.env.MONGODB_DB || 'itembase',

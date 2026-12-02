@@ -26,10 +26,12 @@ export default function QRScannerModal({
   isOpen, 
   onClose, 
   items, 
+  tools = [],
   locations, 
   currentUser, 
   onUpdateAudit, 
   onTransaction,
+  onSelectToolForStatus,
   preselectedItem
 }) {
   const [activeMode, setActiveMode] = useState('audit');
@@ -133,12 +135,21 @@ export default function QRScannerModal({
   const handleCodeFound = (code) => {
     const trimmed = code.trim();
     setScannedCode(trimmed);
+    // Check tools first (TL-xxx)
+    const foundTool = (tools || []).find(t => t.id.toLowerCase() === trimmed.toLowerCase() || t.name.toLowerCase() === trimmed.toLowerCase());
+    if (foundTool && onSelectToolForStatus) {
+      setScanError('');
+      stopScanner();
+      onClose();
+      onSelectToolForStatus(foundTool);
+      return;
+    }
     const found = items.find(i => i.id.toLowerCase() === trimmed.toLowerCase() || i.name.toLowerCase() === trimmed.toLowerCase());
     if (found) {
       handleSelectItem(found);
       setScanError('');
     } else {
-      setScanError(`อ่านรหัส "${trimmed}" ได้ แต่ไม่พบวัสดุอุปกรณ์นี้ในระบบ`);
+      setScanError(`อ่านรหัส "${trimmed}" ได้ แต่ไม่พบวัสดุอุปกรณ์หรือเครื่องมือช่างนี้ในระบบ`);
     }
   };
 

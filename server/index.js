@@ -2019,6 +2019,533 @@ app.put('/api/settings/branding', uploadAny, (req, res) => {
 });
 
 // ----------------------------------------------------
+// TOOLS & MAINTENANCE API (เครื่องมือช่าง & สถานะซ่อมบำรุง)
+// ----------------------------------------------------
+
+const VALID_TOOL_STATUSES = new Set(['usable', 'in_use', 'in_repair', 'broken', 'retired']);
+const TOOL_STATUS_THAI = {
+  usable: 'ใช้งานได้',
+  in_use: 'กำลังใช้งาน',
+  in_repair: 'ส่งซ่อม',
+  broken: 'เสีย (ยังไม่ซ่อม)',
+  retired: 'ปลดระวาง / ซ่อมไม่ได้'
+};
+
+function generateNextToolId(tools) {
+  let maxNum = 0;
+  for (const t of tools || []) {
+    const m = /^TL-(\d+)$/i.exec(t.id || '');
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  let nextNum = maxNum + 1;
+  let id = `TL-${String(nextNum).padStart(3, '0')}`;
+  while ((tools || []).some(t => (t.id || '').toLowerCase() === id.toLowerCase())) {
+    nextNum++;
+    id = `TL-${String(nextNum).padStart(3, '0')}`;
+  }
+  return id;
+}
+
+// Get all tools
+app.get('/api/tools', (req, res) => {
+  const db = readDb();
+  res.json(db.tools || []);
+});
+
+// Get single tool by ID
+app.get('/api/tools/:id', (req, res) => {
+  const db = readDb();
+  const toolId = req.params.id.trim();
+  const tool = (db.tools || []).find(t => t.id.toLowerCase() === toolId.toLowerCase());
+  if (!tool) {
+    return res.status(404).json({ error: 'ไม่พบข้อมูลเครื่องมือช่างนี้ในระบบ' });
+  }
+  res.json(tool);
+});
+
+// Add new tool (supports multipart image uploads & existingImageUrls for fast duplication)
+app.post('/api/tools', uploadAny, async (req, res) => {
+  try {
+    const db = readDb();
+    if (!Array.isArray(db.tools)) db.tools = [];
+
+    const {
+      name,
+      customId,
+      toolType,
+      brandModel,
+      serialNumber,
+      status,
+      location,
+      gps,
+      holder,
+      checkedOutAt,
+      repairShop,
+      repairShopPhone,
+      issueDescription,
+      repairSentDate,
+      repairExpectedDate,
+      repairSentBy,
+      repairEstimatedCost,
+      note,
+      user,
+      existingImageUrls,
+      imageUrl
+    } = req.body;
+
+    if (!name || !name.trim()) {
+      return res.status(400).json({ error: 'กรุณาระบุชื่อเครื่องมือช่าง' });
+    }
+
+    const cleanStatus = VALID_TOOL_STATUSES.has(status) ? status : 'usable';
+    const cleanToolType = (toolType && toolType.trim()) || 'เครื่องมือช่างอื่นๆ';
+
+    let parsedGps = null;
+    if (gps) {
+      try {
+        parsedGps = typeof gps === 'string' ? JSON.parse(gps) : gps;
+      } catch (e) {
+        parsedGps = null;
+      }
+    }
+
+    // Determine ID
+    let id = customId ? customId.trim() : null;
+    if (!id) {
+      id = generateNextToolId(db.tools);
+    } else if (db.tools.some(t => t.id.toLowerCase() === id.toLowerCase())) {
+      return res.status(400).json({ error: `รหัสเครื่องมือ ${id} มีอยู่ในระบบแล้ว` });
+    }
+
+    // Build images array
+    const uploadedImages = (req.files || []).map(f => `/uploads/${f.filename}`);
+    let urlImages = [];
+    if (existingImageUrls) {
+      try {
+        urlImages = typeof existingImageUrls === 'string' ? JSON.parse(existingImageUrls) : existingImageUrls;
+      } catch (e) { urlImages = []; }
+    } else if (imageUrl) {
+      urlImages = [imageUrl];
+    }
+
+    const allImages = [...uploadedImages, ...urlImages].filter(Boolean);
+    const defaultToolImage = 'https://images.unsplash.com/photo-1504148455328-c376907d081c?w=500&auto=format&fit=crop&q=60';
+
+    const qrCode = await generateQRCode(id);
+    const actingUser = (user && user.trim()) || 'ยุทธการ คำกลอน';
+    const nowIso = getThaiTimestamp();
+    const todayDate = nowIso.slice(0, 10);
+
+    const toolLocation = (location && location.trim()) || 'โกดังใหญ่ ( ออฟฟิศ )';
+    if (toolLocation && !db.locations.includes(toolLocation)) {
+      db.locations.push(toolLocation);
+    }
+
+    const initialHistoryEntry = {
+      id: `TH-${Date.now().toString().slice(-6)}`,
+      fromStatus: null,
+      toStatus: cleanStatus,
+      location: toolLocation,
+      holder: cleanStatus === 'in_use' ? (holder || '').trim() : '',
+      repairShop: cleanStatus === 'in_repair' ? (repairShop || '').trim() : '',
+      issueDescription: (cleanStatus === 'in_repair' || cleanStatus === 'broken' || cleanStatus === 'retired') ? (issueDescription || '').trim() : '',
+      cost: repairEstimatedCost ? String(repairEstimatedCost).trim() : '',
+      note: `ลงทะเบียนเครื่องมือใหม่ (${TOOL_STATUS_THAI[cleanStatus]})`,
+      user: actingUser,
+      timestamp: nowIso
+    };
+
+    const newTool = {
+      id,
+      toolType: cleanToolType,
+      name: name.trim(),
+      brandModel: (brandModel || '').trim(),
+      serialNumber: (serialNumber || '').trim(),
+      status: cleanStatus,
+      location: toolLocation,
+      gps: parsedGps,
+      holder: cleanStatus === 'in_use' ? (holder || '').trim() : '',
+      checkedOutAt: cleanStatus === 'in_use' ? (checkedOutAt || todayDate) : null,
+      repairShop: cleanStatus === 'in_repair' ? (repairShop || '').trim() : '',
+      repairShopPhone: cleanStatus === 'in_repair' ? (repairShopPhone || '').trim() : '',
+      issueDescription: (cleanStatus === 'in_repair' || cleanStatus === 'broken' || cleanStatus === 'retired') ? (issueDescription || '').trim() : '',
+      repairSentDate: cleanStatus === 'in_repair' ? (repairSentDate || todayDate) : '',
+      repairExpectedDate: cleanStatus === 'in_repair' ? (repairExpectedDate || '') : '',
+      repairSentBy: cleanStatus === 'in_repair' ? ((repairSentBy || actingUser).trim()) : '',
+      repairEstimatedCost: cleanStatus === 'in_repair' ? (repairEstimatedCost ? String(repairEstimatedCost).trim() : '') : '',
+      image: allImages[0] || defaultToolImage,
+      images: allImages.length > 0 ? allImages : [defaultToolImage],
+      note: (note || '').trim(),
+      qrCode,
+      history: [initialHistoryEntry],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      updatedBy: actingUser
+    };
+
+    db.tools.unshift(newTool);
+
+    const logNoteParts = [`ลงทะเบียนเครื่องมือช่าง [${cleanToolType}] สถานะ: ${TOOL_STATUS_THAI[cleanStatus]}`];
+    if (cleanStatus === 'in_repair' && newTool.repairShop) logNoteParts.push(`ส่งซ่อมที่: ${newTool.repairShop}`);
+    if (cleanStatus === 'in_use' && newTool.holder) logNoteParts.push(`ผู้เบิก: ${newTool.holder}`);
+    if (newTool.issueDescription) logNoteParts.push(`อาการ: ${newTool.issueDescription}`);
+
+    db.inventory_logs.unshift({
+      id: `LOG-${Date.now().toString().slice(-6)}`,
+      itemId: id,
+      itemName: newTool.name,
+      type: 'tool_add',
+      changeQty: 1,
+      balanceQty: 1,
+      location: newTool.repairShop ? `ร้านซ่อม: ${newTool.repairShop}` : toolLocation,
+      gps: parsedGps,
+      previousLocation: '-',
+      referenceType: 'tool',
+      referenceId: id,
+      user: actingUser,
+      note: logNoteParts.join(' | '),
+      timestamp: nowIso
+    });
+
+    saveDb(db);
+    res.status(201).json(newTool);
+  } catch (err) {
+    console.error('Error adding tool:', err);
+    res.status(500).json({ error: 'เกิดข้อผิดพลาดในการบันทึกเครื่องมือช่าง' });
+  }
+});
+
+// Update full tool details
+app.put('/api/tools/:id', uploadAny, async (req, res) => {
+  try {
+    const db = readDb();
+    if (!Array.isArray(db.tools)) db.tools = [];
+
+    const toolId = req.params.id;
+    const index = db.tools.findIndex(t => t.id.toLowerCase() === toolId.toLowerCase());
+    if (index === -1) {
+      return res.status(404).json({ error: 'ไม่พบเครื่องมือช่างที่ต้องการแก้ไข' });
+    }
+
+    const current = db.tools[index];
+    const {
+      name,
+      toolType,
+      brandModel,
+      serialNumber,
+      status,
+      location,
+      gps,
+      holder,
+      checkedOutAt,
+      repairShop,
+      repairShopPhone,
+      issueDescription,
+      repairSentDate,
+      repairExpectedDate,
+      repairSentBy,
+      repairEstimatedCost,
+      note,
+      user,
+      existingImageUrls,
+      imageUrl
+    } = req.body;
+
+    let parsedGps = current.gps || null;
+    if (gps !== undefined) {
+      if (!gps || gps === 'null') {
+        parsedGps = null;
+      } else {
+        try {
+          parsedGps = typeof gps === 'string' ? JSON.parse(gps) : gps;
+        } catch (e) {
+          parsedGps = current.gps || null;
+        }
+      }
+    }
+
+    // Images
+    const uploadedImages = (req.files || []).map(f => `/uploads/${f.filename}`);
+    let urlImages = [];
+    if (existingImageUrls !== undefined) {
+      try {
+        urlImages = typeof existingImageUrls === 'string' ? JSON.parse(existingImageUrls) : existingImageUrls;
+      } catch (e) { urlImages = []; }
+    } else if (imageUrl) {
+      urlImages = [imageUrl];
+    }
+    const allImages = [...uploadedImages, ...urlImages].filter(Boolean);
+    const currentImages = current.images || (current.image ? [current.image] : []);
+    const finalImages = allImages.length > 0 ? allImages : currentImages;
+    const primaryImage = finalImages[0] || current.image;
+
+    const actingUser = (user && user.trim()) || 'ยุทธการ คำกลอน';
+    const nowIso = getThaiTimestamp();
+    const todayDate = nowIso.slice(0, 10);
+
+    const newStatus = status && VALID_TOOL_STATUSES.has(status) ? status : current.status;
+    const newLocation = (location && location.trim()) || current.location;
+    if (newLocation && !db.locations.includes(newLocation)) {
+      db.locations.push(newLocation);
+    }
+
+    const newHolder = newStatus === 'in_use'
+      ? (holder !== undefined ? String(holder).trim() : (current.holder || ''))
+      : '';
+    const newRepairShop = newStatus === 'in_repair'
+      ? (repairShop !== undefined ? String(repairShop).trim() : (current.repairShop || ''))
+      : '';
+    const newRepairShopPhone = newStatus === 'in_repair'
+      ? (repairShopPhone !== undefined ? String(repairShopPhone).trim() : (current.repairShopPhone || ''))
+      : '';
+    const newIssue = (newStatus === 'in_repair' || newStatus === 'broken' || newStatus === 'retired')
+      ? (issueDescription !== undefined ? String(issueDescription).trim() : (current.issueDescription || ''))
+      : '';
+    const newRepairSentDate = newStatus === 'in_repair'
+      ? (repairSentDate !== undefined ? String(repairSentDate).trim() : (current.repairSentDate || todayDate))
+      : '';
+    const newRepairExpectedDate = newStatus === 'in_repair'
+      ? (repairExpectedDate !== undefined ? String(repairExpectedDate).trim() : (current.repairExpectedDate || ''))
+      : '';
+    const newRepairSentBy = newStatus === 'in_repair'
+      ? (repairSentBy !== undefined ? String(repairSentBy).trim() : (current.repairSentBy || actingUser))
+      : '';
+    const newRepairCost = newStatus === 'in_repair'
+      ? (repairEstimatedCost !== undefined ? String(repairEstimatedCost).trim() : (current.repairEstimatedCost || ''))
+      : '';
+
+    const history = Array.isArray(current.history) ? [...current.history] : [];
+    const statusChanged = newStatus !== current.status;
+    const detailChanged = statusChanged || newLocation !== current.location || newRepairShop !== (current.repairShop || '') || newHolder !== (current.holder || '');
+
+    if (detailChanged) {
+      history.unshift({
+        id: `TH-${Date.now().toString().slice(-6)}`,
+        fromStatus: current.status,
+        toStatus: newStatus,
+        location: newLocation,
+        holder: newHolder,
+        repairShop: newRepairShop,
+        issueDescription: newIssue,
+        cost: newRepairCost,
+        note: statusChanged
+          ? `เปลี่ยนสถานะจาก "${TOOL_STATUS_THAI[current.status] || current.status}" เป็น "${TOOL_STATUS_THAI[newStatus]}"`
+          : 'แก้ไขข้อมูลเครื่องมือช่าง',
+        user: actingUser,
+        timestamp: nowIso
+      });
+
+      const logNoteParts = [
+        statusChanged
+          ? `เปลี่ยนสถานะเครื่องมือ: ${TOOL_STATUS_THAI[current.status] || current.status} → ${TOOL_STATUS_THAI[newStatus]}`
+          : 'แก้ไขข้อมูลเครื่องมือช่าง'
+      ];
+      if (newRepairShop) logNoteParts.push(`ร้านซ่อม: ${newRepairShop}`);
+      if (newHolder) logNoteParts.push(`ผู้เบิก: ${newHolder}`);
+      if (newIssue) logNoteParts.push(`อาการ: ${newIssue}`);
+
+      db.inventory_logs.unshift({
+        id: `LOG-${Date.now().toString().slice(-6)}`,
+        itemId: current.id,
+        itemName: name !== undefined ? name.trim() : current.name,
+        type: newStatus === 'in_repair' ? 'tool_repair' : 'tool_status',
+        changeQty: 0,
+        balanceQty: 1,
+        location: newRepairShop ? `ร้านซ่อม: ${newRepairShop}` : newLocation,
+        gps: parsedGps,
+        previousLocation: current.location,
+        referenceType: 'tool',
+        referenceId: current.id,
+        user: actingUser,
+        note: logNoteParts.join(' | '),
+        timestamp: nowIso
+      });
+    }
+
+    db.tools[index] = {
+      ...current,
+      toolType: toolType !== undefined ? (toolType.trim() || current.toolType) : current.toolType,
+      name: name !== undefined ? name.trim() : current.name,
+      brandModel: brandModel !== undefined ? String(brandModel).trim() : (current.brandModel || ''),
+      serialNumber: serialNumber !== undefined ? String(serialNumber).trim() : (current.serialNumber || ''),
+      status: newStatus,
+      location: newLocation,
+      gps: parsedGps,
+      holder: newHolder,
+      checkedOutAt: newStatus === 'in_use' ? (checkedOutAt || current.checkedOutAt || todayDate) : null,
+      repairShop: newRepairShop,
+      repairShopPhone: newRepairShopPhone,
+      issueDescription: newIssue,
+      repairSentDate: newRepairSentDate,
+      repairExpectedDate: newRepairExpectedDate,
+      repairSentBy: newRepairSentBy,
+      repairEstimatedCost: newRepairCost,
+      image: primaryImage,
+      images: finalImages,
+      note: note !== undefined ? String(note).trim() : (current.note || ''),
+      history,
+      updatedAt: nowIso,
+      updatedBy: actingUser
+    };
+
+    saveDb(db);
+    res.json(db.tools[index]);
+  } catch (err) {
+    console.error('Error updating tool:', err);
+    res.status(500).json({ error: 'เกิดข้อผิดพลาดในการแก้ไขข้อมูลเครื่องมือช่าง' });
+  }
+});
+
+// Quick Status Change endpoint (usable, in_use, in_repair, broken, retired)
+app.post('/api/tools/:id/status', (req, res) => {
+  try {
+    const db = readDb();
+    if (!Array.isArray(db.tools)) db.tools = [];
+
+    const toolId = req.params.id;
+    const index = db.tools.findIndex(t => t.id.toLowerCase() === toolId.toLowerCase());
+    if (index === -1) {
+      return res.status(404).json({ error: 'ไม่พบเครื่องมือช่างในระบบ' });
+    }
+
+    const current = db.tools[index];
+    const {
+      status,
+      location,
+      holder,
+      repairShop,
+      repairShopPhone,
+      issueDescription,
+      repairSentDate,
+      repairExpectedDate,
+      repairSentBy,
+      repairEstimatedCost,
+      actualRepairCost,
+      note,
+      user
+    } = req.body;
+
+    if (!VALID_TOOL_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'สถานะเครื่องมือไม่ถูกต้อง' });
+    }
+
+    const actingUser = (user && user.trim()) || 'ยุทธการ คำกลอน';
+    const nowIso = getThaiTimestamp();
+    const todayDate = nowIso.slice(0, 10);
+
+    const oldStatus = current.status;
+    const newLocation = (location && location.trim()) || current.location || 'โกดังใหญ่ ( ออฟฟิศ )';
+    if (newLocation && !db.locations.includes(newLocation)) {
+      db.locations.push(newLocation);
+    }
+
+    const nextHolder = status === 'in_use' ? String(holder || '').trim() : '';
+    const nextRepairShop = status === 'in_repair' ? String(repairShop || '').trim() : '';
+    const nextRepairShopPhone = status === 'in_repair' ? String(repairShopPhone || '').trim() : '';
+    const nextIssue = (status === 'in_repair' || status === 'broken' || status === 'retired')
+      ? String(issueDescription !== undefined ? issueDescription : (current.issueDescription || '')).trim()
+      : '';
+    const nextRepairSentDate = status === 'in_repair' ? (repairSentDate || todayDate) : '';
+    const nextRepairExpectedDate = status === 'in_repair' ? (repairExpectedDate || '') : '';
+    const nextRepairSentBy = status === 'in_repair' ? String(repairSentBy || actingUser).trim() : '';
+    const nextRepairEstCost = status === 'in_repair' ? String(repairEstimatedCost || '').trim() : '';
+
+    const costRecorded = actualRepairCost !== undefined && String(actualRepairCost).trim() !== ''
+      ? String(actualRepairCost).trim()
+      : nextRepairEstCost;
+
+    const historyEntry = {
+      id: `TH-${Date.now().toString().slice(-6)}`,
+      fromStatus: oldStatus,
+      toStatus: status,
+      location: newLocation,
+      holder: nextHolder,
+      repairShop: nextRepairShop || (oldStatus === 'in_repair' && status === 'usable' ? (current.repairShop || '') : ''),
+      issueDescription: nextIssue || (oldStatus === 'in_repair' && status === 'usable' ? (current.issueDescription || '') : ''),
+      cost: costRecorded,
+      note: String(note || '').trim() || (
+        oldStatus === 'in_repair' && status === 'usable'
+          ? 'รับเครื่องซ่อมเสร็จแล้ว กลับมาพร้อมใช้งาน'
+          : `เปลี่ยนสถานะเป็น "${TOOL_STATUS_THAI[status]}"`
+      ),
+      user: actingUser,
+      timestamp: nowIso
+    };
+
+    const history = Array.isArray(current.history) ? [historyEntry, ...current.history] : [historyEntry];
+
+    db.tools[index] = {
+      ...current,
+      status,
+      location: newLocation,
+      holder: nextHolder,
+      checkedOutAt: status === 'in_use' ? todayDate : null,
+      repairShop: nextRepairShop,
+      repairShopPhone: nextRepairShopPhone,
+      issueDescription: nextIssue,
+      repairSentDate: nextRepairSentDate,
+      repairExpectedDate: nextRepairExpectedDate,
+      repairSentBy: nextRepairSentBy,
+      repairEstimatedCost: nextRepairEstCost,
+      history,
+      updatedAt: nowIso,
+      updatedBy: actingUser
+    };
+
+    const logParts = [`${TOOL_STATUS_THAI[oldStatus] || oldStatus} → ${TOOL_STATUS_THAI[status]}`];
+    if (nextRepairShop) logParts.push(`ส่งซ่อมที่: ${nextRepairShop}`);
+    if (nextHolder) logParts.push(`ผู้เบิก: ${nextHolder}`);
+    if (nextIssue) logParts.push(`อาการ: ${nextIssue}`);
+    if (costRecorded) logParts.push(`ค่าซ่อม: ${costRecorded} บาท`);
+    if (note && note.trim()) logParts.push(note.trim());
+
+    let logType = 'tool_status';
+    if (status === 'in_repair') logType = 'tool_repair';
+    else if (status === 'usable' && (oldStatus === 'in_use' || oldStatus === 'in_repair')) logType = 'tool_return';
+
+    db.inventory_logs.unshift({
+      id: `LOG-${Date.now().toString().slice(-6)}`,
+      itemId: current.id,
+      itemName: current.name,
+      type: logType,
+      changeQty: 0,
+      balanceQty: 1,
+      location: nextRepairShop ? `ร้านซ่อม: ${nextRepairShop}` : newLocation,
+      gps: current.gps || null,
+      previousLocation: current.location,
+      referenceType: 'tool',
+      referenceId: current.id,
+      user: actingUser,
+      note: logParts.join(' | '),
+      timestamp: nowIso
+    });
+
+    saveDb(db);
+    res.json({ message: 'อัปเดตสถานะเครื่องมือช่างสำเร็จ', tool: db.tools[index] });
+  } catch (err) {
+    console.error('Error updating tool status:', err);
+    res.status(500).json({ error: 'เกิดข้อผิดพลาดในการเปลี่ยนสถานะเครื่องมือ' });
+  }
+});
+
+// Delete tool
+app.delete('/api/tools/:id', (req, res) => {
+  const db = readDb();
+  if (!Array.isArray(db.tools)) db.tools = [];
+  const toolId = req.params.id;
+  const index = db.tools.findIndex(t => t.id.toLowerCase() === toolId.toLowerCase());
+  if (index === -1) {
+    return res.status(404).json({ error: 'ไม่พบเครื่องมือช่างที่ต้องการลบ' });
+  }
+  const removed = db.tools.splice(index, 1)[0];
+  saveDb(db);
+  res.json({ message: 'ลบรายการเครื่องมือช่างเรียบร้อยแล้ว', tool: removed });
+});
+
+// ----------------------------------------------------
 // LOGS & BACKUP API (ประวัติและการสำรองข้อมูล)
 // ----------------------------------------------------
 

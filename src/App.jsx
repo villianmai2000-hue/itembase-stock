@@ -3,6 +3,9 @@ import Navbar from './components/Navbar';
 import TaskBoard from './components/TaskBoard';
 import TaskModal from './components/TaskModal';
 import InventoryCatalog from './components/InventoryCatalog';
+import ToolsCatalog from './components/ToolsCatalog';
+import AddToolModal from './components/AddToolModal';
+import ToolStatusModal from './components/ToolStatusModal';
 import QRScannerModal from './components/QRScannerModal';
 import AddItemModal from './components/AddItemModal';
 import QRPrintModal from './components/QRPrintModal';
@@ -66,14 +69,24 @@ export default function App() {
     return null;
   };
 
+  const getCachedTools = () => {
+    try {
+      const raw = localStorage.getItem('itembase_tools_cache');
+      if (raw) return JSON.parse(raw) || [];
+    } catch (e) {}
+    return [];
+  };
+
   const initialSettings = getCachedSettings();
   const initialBranding = getCachedBranding() || { siteTitle: 'ItemBase', profileImage: '', coverImage: '' };
   const initialTasks = getCachedTasks();
+  const initialTools = getCachedTools();
   const initialItems = (offlineSnapshot?.items && Array.isArray(offlineSnapshot.items)) ? offlineSnapshot.items : [];
   const initialLogs = (offlineSnapshot?.logs && Array.isArray(offlineSnapshot.logs)) ? offlineSnapshot.logs : [];
 
   // Loading states to prevent double-submit & manual refresh state
   const [isSavingItem, setIsSavingItem] = useState(false);
+  const [isSavingTool, setIsSavingTool] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Branding (site title, profile image, cover image)
@@ -82,6 +95,7 @@ export default function App() {
   // Data States (Preloaded synchronously from local storage cache)
   const [tasks, setTasks] = useState(initialTasks);
   const [items, setItems] = useState(initialItems);
+  const [tools, setTools] = useState(initialTools);
   const [logs, setLogs] = useState(initialLogs);
   const [teamMembers, setTeamMembers] = useState(initialSettings.team_members || []);
   const [locations, setLocations] = useState(initialSettings.locations || []);
@@ -138,6 +152,12 @@ export default function App() {
     }
   }, [tasks]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('itembase_tools_cache', JSON.stringify(tools));
+    } catch (e) {}
+  }, [tools]);
+
   // Modals state
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [taskToEdit, setTaskToEdit] = useState(null);
@@ -145,11 +165,20 @@ export default function App() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [itemToEdit, setItemToEdit] = useState(null);
 
+  const [isAddToolModalOpen, setIsAddToolModalOpen] = useState(false);
+  const [toolToEdit, setToolToEdit] = useState(null);
+  const [toolDuplicateSource, setToolDuplicateSource] = useState(null);
+
+  const [isToolStatusModalOpen, setIsToolStatusModalOpen] = useState(false);
+  const [toolForStatus, setToolForStatus] = useState(null);
+  const [toolStatusInitialTab, setToolStatusInitialTab] = useState('status');
+
   const [isScanModalOpen, setIsScanModalOpen] = useState(false);
   const [preselectedItemForScan, setPreselectedItemForScan] = useState(null);
 
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [singleItemForPrint, setSingleItemForPrint] = useState(null);
+  const [printSource, setPrintSource] = useState('items'); // 'items' | 'tools'
 
   const [isMobileShareOpen, setIsMobileShareOpen] = useState(false);
 
@@ -217,9 +246,10 @@ export default function App() {
         }
       };
 
-      const [resTasks, resItems, resLogs, resSettings, resBranding, resDbStatus] = await Promise.all([
+      const [resTasks, resItems, resTools, resLogs, resSettings, resBranding, resDbStatus] = await Promise.all([
         fetchJson('/api/tasks'),
         fetchJson('/api/items'),
+        fetchJson('/api/tools'),
         fetchJson('/api/logs'),
         fetchJson('/api/settings', { headers: reqHeaders }),
         fetchJson('/api/settings/branding'),
@@ -231,6 +261,11 @@ export default function App() {
       if (Array.isArray(resTasks)) {
         setTasks(resTasks);
         try { localStorage.setItem('itembase_tasks_cache', JSON.stringify(resTasks)); } catch (e) {}
+      }
+
+      if (Array.isArray(resTools)) {
+        setTools(resTools);
+        try { localStorage.setItem('itembase_tools_cache', JSON.stringify(resTools)); } catch (e) {}
       }
 
       if (Array.isArray(resItems) && resItems.length > 0) {
@@ -660,6 +695,124 @@ export default function App() {
 
 
   // ------------------------------------
+  // TOOL & MAINTENANCE ACTIONS (เครื่องมือช่าง & แจ้งซ่อม)
+  // ------------------------------------
+
+  const handleSaveTool = async (formData, toolId = null) => {
+    if (isSavingTool) return;
+    setIsSavingTool(true);
+    try {
+      const isEdit = !!toolId;
+      const url = isEdit ? `/api/tools/${toolId}` : '/api/tools';
+      const method = isEdit ? 'PUT' : 'POST';
+      const hasFiles = formData.imageFiles && formData.imageFiles.length > 0;
+
+      let bodyData;
+      let headers = {};
+
+      if (hasFiles) {
+        const data = new FormData();
+        const skip = new Set(['imageFiles', 'existingImageUrls', 'gps']);
+        Object.keys(formData).forEach(key => {
+          if (!skip.has(key) && formData[key] !== undefined) {
+            data.append(key, formData[key]);
+          }
+        });
+        if (formData.gps) {
+          data.append('gps', JSON.stringify(formData.gps));
+        }
+        const compressedFiles = await Promise.all(
+          formData.imageFiles.map(f => compressImage(f, 900))
+        );
+        compressedFiles.forEach(file => {
+          data.append('imageFiles', file);
+        });
+        if (formData.existingImageUrls && formData.existingImageUrls.length > 0) {
+          data.append('existingImageUrls', JSON.stringify(formData.existingImageUrls));
+        }
+        bodyData = data;
+      } else {
+        headers['Content-Type'] = 'application/json';
+        const payload = { ...formData };
+        delete payload.imageFiles;
+        bodyData = JSON.stringify(payload);
+      }
+
+      const res = await fetch(url, { method, headers, body: bodyData });
+      const text = await res.text();
+      let result;
+      try {
+        result = JSON.parse(text);
+      } catch {
+        throw new Error(text || 'เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง');
+      }
+      if (!res.ok) throw new Error(result.error || 'บันทึกเครื่องมือช่างไม่สำเร็จ');
+
+      if (result && result.id) {
+        setTools(prev => {
+          const idx = prev.findIndex(t => t.id.toLowerCase() === result.id.toLowerCase());
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = result;
+            return copy;
+          }
+          return [result, ...prev];
+        });
+      }
+
+      setIsAddToolModalOpen(false);
+      setToolToEdit(null);
+      setToolDuplicateSource(null);
+      showToast(isEdit ? 'แก้ไขข้อมูลเครื่องมือช่างเรียบร้อย' : `ลงทะเบียน ${result.name} [${result.id}] สำเร็จ!`);
+      await loadData();
+    } catch (err) {
+      console.error('handleSaveTool error:', err);
+      showToast(err.message, 'error');
+      alert(`⚠️ บันทึกเครื่องมือช่างไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setIsSavingTool(false);
+    }
+  };
+
+  const handleUpdateToolStatus = async (toolId, payload) => {
+    try {
+      const res = await fetch(`/api/tools/${toolId}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, user: currentUser })
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || 'เปลี่ยนสถานะไม่สำเร็จ');
+      if (result && result.tool) {
+        setTools(prev => prev.map(t => t.id.toLowerCase() === toolId.toLowerCase() ? result.tool : t));
+      }
+      showToast('✅ อัปเดตสถานะเครื่องมือช่างเรียบร้อยแล้ว');
+      loadData();
+      return result;
+    } catch (err) {
+      console.error('handleUpdateToolStatus error:', err);
+      showToast(err.message, 'error');
+      throw err;
+    }
+  };
+
+  const handleDeleteTool = async (toolId) => {
+    if (!confirm('คุณต้องการลบรายการเครื่องมือช่างนี้ออกจากทะเบียนใช่หรือไม่?')) return;
+    setTools(prev => prev.filter(t => t.id.toLowerCase() !== toolId.toLowerCase()));
+    try {
+      const res = await fetch(`/api/tools/${toolId}`, { method: 'DELETE' });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || 'ลบรายการไม่สำเร็จ');
+      showToast('ลบรายการเครื่องมือช่างเรียบร้อยแล้ว');
+      await loadData();
+    } catch (err) {
+      console.error('handleDeleteTool error:', err);
+      showToast(err.message, 'error');
+      await loadData();
+    }
+  };
+
+  // ------------------------------------
   // SETTINGS ACTIONS
   // ------------------------------------
 
@@ -906,6 +1059,7 @@ export default function App() {
 
   // Helpers
   const lowStockCount = items.filter(i => i.quantity <= i.minStock).length;
+  const toolsAlertCount = tools.filter(t => t.status === 'in_repair' || t.status === 'broken').length;
 
 
   // If user is not authenticated, display the Login Wall
@@ -959,6 +1113,7 @@ export default function App() {
         authUser={authUser}
         onLogout={handleLogout}
         lowStockCount={lowStockCount}
+        toolsAlertCount={toolsAlertCount}
         branding={branding}
         serverOnline={serverOnline}
         dbStatus={dbStatus}
@@ -966,8 +1121,14 @@ export default function App() {
         onRefresh={handleManualRefresh}
         isRefreshing={isRefreshing}
         openAddModal={() => {
-          setItemToEdit(null);
-          setIsAddModalOpen(true);
+          if (activeTab === 'tools') {
+            setToolToEdit(null);
+            setToolDuplicateSource(null);
+            setIsAddToolModalOpen(true);
+          } else {
+            setItemToEdit(null);
+            setIsAddModalOpen(true);
+          }
         }}
         openScanModal={() => {
           setPreselectedItemForScan(null);
@@ -1051,6 +1212,7 @@ export default function App() {
                 }}
                 onDeleteItem={handleDeleteItem}
                 onOpenPrintModal={(item) => {
+                  setPrintSource('items');
                   setSingleItemForPrint(item);
                   setIsPrintModalOpen(true);
                 }}
@@ -1060,6 +1222,39 @@ export default function App() {
                 }}
                 onOpenItemLogs={(item) => {
                   switchTab('logs');
+                }}
+              />
+            )}
+
+            {activeTab === 'tools' && (
+              <ToolsCatalog
+                tools={tools}
+                locations={locations}
+                onOpenAddTool={() => {
+                  setToolToEdit(null);
+                  setToolDuplicateSource(null);
+                  setIsAddToolModalOpen(true);
+                }}
+                onOpenEditTool={(tool) => {
+                  setToolToEdit(tool);
+                  setToolDuplicateSource(null);
+                  setIsAddToolModalOpen(true);
+                }}
+                onDuplicateTool={(tool) => {
+                  setToolToEdit(null);
+                  setToolDuplicateSource(tool);
+                  setIsAddToolModalOpen(true);
+                }}
+                onOpenStatusModal={(tool, tab = 'status') => {
+                  setToolForStatus(tool);
+                  setToolStatusInitialTab(tab);
+                  setIsToolStatusModalOpen(true);
+                }}
+                onDeleteTool={handleDeleteTool}
+                onOpenPrintModal={(tool) => {
+                  setPrintSource('tools');
+                  setSingleItemForPrint(tool);
+                  setIsPrintModalOpen(true);
                 }}
               />
             )}
@@ -1139,7 +1334,43 @@ export default function App() {
         currentUser={currentUser}
       />
 
-      {/* QR Scanner & Check-in Modal (Audit, In, Out, Move) */}
+      {/* Add / Edit / Duplicate Tool Modal */}
+      <AddToolModal
+        isOpen={isAddToolModalOpen}
+        onClose={() => {
+          if (!isSavingTool) {
+            setIsAddToolModalOpen(false);
+            setToolToEdit(null);
+            setToolDuplicateSource(null);
+          }
+        }}
+        onSave={handleSaveTool}
+        isSaving={isSavingTool}
+        toolToEdit={toolToEdit}
+        duplicateSource={toolDuplicateSource}
+        allTools={tools}
+        locations={locations}
+        teamMembers={teamMembers}
+        currentUser={currentUser}
+      />
+
+      {/* Quick Tool Status & Repair History Modal */}
+      <ToolStatusModal
+        isOpen={isToolStatusModalOpen}
+        onClose={() => {
+          setIsToolStatusModalOpen(false);
+          setToolForStatus(null);
+        }}
+        tool={toolForStatus}
+        initialTab={toolStatusInitialTab}
+        allTools={tools}
+        locations={locations}
+        teamMembers={teamMembers}
+        currentUser={currentUser}
+        onUpdateStatus={handleUpdateToolStatus}
+      />
+
+      {/* QR Scanner & Check-in Modal (Audit, In, Out, Move, and Tools) */}
       <QRScannerModal
         isOpen={isScanModalOpen}
         onClose={() => {
@@ -1147,10 +1378,16 @@ export default function App() {
           setPreselectedItemForScan(null);
         }}
         items={items}
+        tools={tools}
         locations={locations}
         currentUser={currentUser}
         onUpdateAudit={handleUpdateAudit}
         onTransaction={handleTransaction}
+        onSelectToolForStatus={(tool) => {
+          setToolForStatus(tool);
+          setToolStatusInitialTab('status');
+          setIsToolStatusModalOpen(true);
+        }}
         preselectedItem={preselectedItemForScan}
       />
 
@@ -1161,7 +1398,7 @@ export default function App() {
           setIsPrintModalOpen(false);
           setSingleItemForPrint(null);
         }}
-        items={items}
+        items={printSource === 'tools' ? tools : items}
         singleItem={singleItemForPrint}
       />
 
