@@ -309,6 +309,22 @@ function normalizeName(str) {
   return (str || '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+// Middleware: allow write operations ONLY for active registered team members (blocks read-only guests)
+function requireMember(req, res, next) {
+  const db = readDb();
+  const requester = getRequesterName(req) || (req.body && req.body.user ? String(req.body.user).trim() : '');
+  if (!requester) {
+    return res.status(401).json({ error: 'โหมดผู้ชมดูได้เฉพาะข้อมูลเท่านั้น กรุณาเข้าสู่ระบบด้วยบัญชีที่มีรายชื่อในระบบก่อน' });
+  }
+  const member = (db.team_members || []).find(
+    m => m.name && normalizeName(m.name) === normalizeName(requester) && m.status !== 'inactive'
+  );
+  if (!member) {
+    return res.status(403).json({ error: 'ไม่มีสิทธิ์ทำรายการ กรุณาเข้าสู่ระบบด้วยรายชื่อพนักงานที่กำหนดในระบบ' });
+  }
+  next();
+}
+
 // ----------------------------------------------------
 // ITEMS API (วัสดุอุปกรณ์ & สต็อก)
 // ----------------------------------------------------
@@ -331,7 +347,7 @@ app.get('/api/items/:id', (req, res) => {
 });
 
 // Sync / restore items from client backup if server restarted without cloud DB
-app.post('/api/items/sync', (req, res) => {
+app.post('/api/items/sync', requireMember, (req, res) => {
   try {
     const { items, logs } = req.body;
     if (!Array.isArray(items) || items.length === 0) {
@@ -365,7 +381,7 @@ app.post('/api/items/sync', (req, res) => {
 });
 
 // Add new item (with optional image upload or image URL – supports multiple images)
-app.post('/api/items', uploadAny, async (req, res) => {
+app.post('/api/items', requireMember, uploadAny, async (req, res) => {
   try {
     const db = readDb();
     const { name, category, quantity, unit, minStock, location, note, user, imageUrl, customId, gps, existingImageUrls } = req.body;
@@ -480,7 +496,7 @@ app.post('/api/items', uploadAny, async (req, res) => {
 
 
 // Update item details
-app.put('/api/items/:id', uploadAny, async (req, res) => {
+app.put('/api/items/:id', requireMember, uploadAny, async (req, res) => {
   try {
     const db = readDb();
     const itemId = req.params.id;
@@ -584,7 +600,7 @@ app.put('/api/items/:id', uploadAny, async (req, res) => {
 
 
 // Delete item
-app.delete('/api/items/:id', (req, res) => {
+app.delete('/api/items/:id', requireMember, (req, res) => {
   const db = readDb();
   const itemId = req.params.id;
   const index = db.items.findIndex(i => i.id.toLowerCase() === itemId.toLowerCase());
@@ -598,7 +614,7 @@ app.delete('/api/items/:id', (req, res) => {
 });
 
 // Stock Audit / Check-in via QR Scan
-app.post('/api/items/:id/audit', (req, res) => {
+app.post('/api/items/:id/audit', requireMember, (req, res) => {
   try {
     const db = readDb();
     const itemId = req.params.id;
@@ -666,7 +682,7 @@ app.post('/api/items/:id/audit', (req, res) => {
 });
 
 // Stock Transaction: In / Out / Move
-app.post('/api/items/:id/transaction', (req, res) => {
+app.post('/api/items/:id/transaction', requireMember, (req, res) => {
   try {
     const db = readDb();
     const itemId = req.params.id;
@@ -779,7 +795,7 @@ app.get('/api/tasks', (req, res) => {
 });
 
 // Create new task
-app.post('/api/tasks', (req, res) => {
+app.post('/api/tasks', requireMember, (req, res) => {
   const db = readDb();
   const { title, description, priority, assignee, dueDate, materials, attachments, user } = req.body;
 
@@ -843,7 +859,7 @@ app.post('/api/tasks', (req, res) => {
 });
 
 // Update task details or move status
-app.put('/api/tasks/:id', (req, res) => {
+app.put('/api/tasks/:id', requireMember, (req, res) => {
   const db = readDb();
   const taskId = req.params.id;
   const index = db.tasks.findIndex(t => t.id.toLowerCase() === taskId.toLowerCase());
@@ -893,7 +909,7 @@ app.put('/api/tasks/:id', (req, res) => {
 });
 
 // Delete task
-app.delete('/api/tasks/:id', (req, res) => {
+app.delete('/api/tasks/:id', requireMember, (req, res) => {
   const db = readDb();
   const taskId = req.params.id;
   const index = db.tasks.findIndex(t => t.id.toLowerCase() === taskId.toLowerCase());
@@ -908,7 +924,7 @@ app.delete('/api/tasks/:id', (req, res) => {
 });
 
 // Issue Material (เบิกของตัดสต็อกสำหรับ Task)
-app.post('/api/tasks/:id/issue-materials', (req, res) => {
+app.post('/api/tasks/:id/issue-materials', requireMember, (req, res) => {
   const db = readDb();
   const taskId = req.params.id;
   const { materialIndex, user } = req.body;
@@ -971,7 +987,7 @@ app.post('/api/tasks/:id/issue-materials', (req, res) => {
 });
 
 // Return Material (ส่งคืนของเข้าสต็อก)
-app.post('/api/tasks/:id/return-materials', (req, res) => {
+app.post('/api/tasks/:id/return-materials', requireMember, (req, res) => {
   const db = readDb();
   const taskId = req.params.id;
   const { materialIndex, returnQty, user, note } = req.body;
@@ -1599,7 +1615,7 @@ app.get('/api/settings', (req, res) => {
     if (isSuperAdmin) {
       return m; // Super admin can see/manage passwords
     }
-    const { password, ...rest } = m;
+    const { password, securityPin, recoveryPhone, email, ...rest } = m;
     return rest;
   });
 
@@ -2070,7 +2086,7 @@ app.get('/api/tools/:id', (req, res) => {
 });
 
 // Add new tool (supports multipart image uploads & existingImageUrls for fast duplication)
-app.post('/api/tools', uploadAny, async (req, res) => {
+app.post('/api/tools', requireMember, uploadAny, async (req, res) => {
   try {
     const db = readDb();
     if (!Array.isArray(db.tools)) db.tools = [];
@@ -2200,7 +2216,7 @@ app.post('/api/tools', uploadAny, async (req, res) => {
 });
 
 // Update full tool details
-app.put('/api/tools/:id', uploadAny, async (req, res) => {
+app.put('/api/tools/:id', requireMember, uploadAny, async (req, res) => {
   try {
     const db = readDb();
     if (!Array.isArray(db.tools)) db.tools = [];
@@ -2355,7 +2371,7 @@ app.put('/api/tools/:id', uploadAny, async (req, res) => {
 });
 
 // Quick Status Change endpoint (usable, in_use, in_repair, broken, retired)
-app.post('/api/tools/:id/status', (req, res) => {
+app.post('/api/tools/:id/status', requireMember, (req, res) => {
   try {
     const db = readDb();
     if (!Array.isArray(db.tools)) db.tools = [];
@@ -2489,7 +2505,7 @@ app.delete('/api/tools/:id/history/:historyId', (req, res) => {
 });
 
 // Delete tool
-app.delete('/api/tools/:id', (req, res) => {
+app.delete('/api/tools/:id', requireMember, (req, res) => {
   const db = readDb();
   if (!Array.isArray(db.tools)) db.tools = [];
   const toolId = req.params.id;

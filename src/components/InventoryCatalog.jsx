@@ -25,6 +25,7 @@ export default function InventoryCatalog({
   items, 
   categories, 
   locations, 
+  readOnly = false,
   onOpenAddModal, 
   onOpenEditModal, 
   onDeleteItem, 
@@ -75,23 +76,25 @@ export default function InventoryCatalog({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => onOpenPrintModal(null)}
-            className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold px-3 py-2 rounded-xl transition border border-slate-300"
-            title="พิมพ์สติ๊กเกอร์ QR Code ทั้งหมด"
-          >
-            <Printer className="w-4 h-4" />
-            <span>พิมพ์ QR ทั้งหมด</span>
-          </button>
-          <button
-            onClick={onOpenAddModal}
-            className="flex items-center gap-1.5 bg-orange-600 hover:bg-orange-500 text-white text-xs sm:text-sm font-semibold px-4 py-2 rounded-xl shadow-md shadow-orange-600/20 transition transform active:scale-95"
-          >
-            <Plus className="w-4 h-4" />
-            <span>ลงทะเบียนของใหม่</span>
-          </button>
-        </div>
+        {!readOnly && (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => onOpenPrintModal(null)}
+              className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold px-3 py-2 rounded-xl transition border border-slate-300"
+              title="พิมพ์สติ๊กเกอร์ QR Code ทั้งหมด"
+            >
+              <Printer className="w-4 h-4" />
+              <span>พิมพ์ QR ทั้งหมด</span>
+            </button>
+            <button
+              onClick={onOpenAddModal}
+              className="flex items-center gap-1.5 bg-orange-600 hover:bg-orange-500 text-white text-xs sm:text-sm font-semibold px-4 py-2 rounded-xl shadow-md shadow-orange-600/20 transition transform active:scale-95"
+            >
+              <Plus className="w-4 h-4" />
+              <span>ลงทะเบียนของใหม่</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* KPI Cards */}
@@ -228,15 +231,19 @@ export default function InventoryCatalog({
           <Boxes className="w-12 h-12 text-slate-300 mx-auto mb-3" />
           <h3 className="text-base font-bold text-slate-700 mb-1">ไม่พบรายการวัสดุอุปกรณ์</h3>
           <p className="text-xs text-slate-400 max-w-md mx-auto mb-4">
-            ลองปรับเปลี่ยนคำค้นหา หรือกดปุ่ม "ลงทะเบียนของใหม่" เพื่อเพิ่มอุปกรณ์เข้าสู่ระบบ
+            {readOnly
+              ? 'ลองปรับเปลี่ยนคำค้นหาหรือตัวกรองหมวดหมู่/สถานที่ด้านบน'
+              : 'ลองปรับเปลี่ยนคำค้นหา หรือกดปุ่ม "ลงทะเบียนของใหม่" เพื่อเพิ่มอุปกรณ์เข้าสู่ระบบ'}
           </p>
-          <button
-            onClick={onOpenAddModal}
-            className="inline-flex items-center gap-2 bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold px-4 py-2 rounded-lg"
-          >
-            <Plus className="w-4 h-4" />
-            <span>เพิ่มรายการใหม่</span>
-          </button>
+          {!readOnly && (
+            <button
+              onClick={onOpenAddModal}
+              className="inline-flex items-center gap-2 bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold px-4 py-2 rounded-lg"
+            >
+              <Plus className="w-4 h-4" />
+              <span>เพิ่มรายการใหม่</span>
+            </button>
+          )}
         </div>
       ) : viewMode === 'grid' ? (
         /* GRID VIEW WITH LARGE PHOTOS */
@@ -333,24 +340,26 @@ export default function InventoryCatalog({
                       <span>โดย: {item.updatedBy}</span>
                     </div>
 
-                    {/* Action Buttons */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        onClick={() => onOpenAuditModal(item)}
-                        className="flex items-center justify-center gap-1 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium py-2 px-2.5 rounded-lg transition"
-                      >
-                        <QrCode className="w-3.5 h-3.5 text-orange-400" />
-                        <span>ตรวจนับ / ปรับยอด</span>
-                      </button>
+                    {/* Action Buttons (Logged-in members only) */}
+                    {!readOnly && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          onClick={() => onOpenAuditModal(item)}
+                          className="flex items-center justify-center gap-1 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium py-2 px-2.5 rounded-lg transition"
+                        >
+                          <QrCode className="w-3.5 h-3.5 text-orange-400" />
+                          <span>ตรวจนับ / ปรับยอด</span>
+                        </button>
 
-                      <button
-                        onClick={() => onOpenPrintModal(item)}
-                        className="flex items-center justify-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium py-2 px-2.5 rounded-lg transition border border-slate-200"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        <span>พิมพ์ QR</span>
-                      </button>
-                    </div>
+                        <button
+                          onClick={() => onOpenPrintModal(item)}
+                          className="flex items-center justify-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium py-2 px-2.5 rounded-lg transition border border-slate-200"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>พิมพ์ QR</span>
+                        </button>
+                      </div>
+                    )}
 
                     {/* Secondary Actions */}
                     <div className="flex items-center justify-between text-xs pt-1">
@@ -362,22 +371,24 @@ export default function InventoryCatalog({
                         <span>ดูประวัติการเบิก-คืน</span>
                       </button>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => onOpenEditModal(item)}
-                          className="text-slate-400 hover:text-orange-600 p-1"
-                          title="แก้ไขข้อมูล"
-                        >
-                          <Edit className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => onDeleteItem(item.id)}
-                          className="text-slate-400 hover:text-red-600 p-1"
-                          title="ลบรายการ"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      {!readOnly && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => onOpenEditModal(item)}
+                            className="text-slate-400 hover:text-orange-600 p-1"
+                            title="แก้ไขข้อมูล"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => onDeleteItem(item.id)}
+                            className="text-slate-400 hover:text-red-600 p-1"
+                            title="ลบรายการ"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -399,7 +410,7 @@ export default function InventoryCatalog({
                   <th className="py-3 px-4 text-center">คงเหลือ</th>
                   <th className="py-3 px-4">สถานที่จัดเก็บ</th>
                   <th className="py-3 px-4">อัปเดตล่าสุด</th>
-                  <th className="py-3 px-4 text-right">จัดการ</th>
+                  {!readOnly && <th className="py-3 px-4 text-right">จัดการ</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-xs">
@@ -456,38 +467,40 @@ export default function InventoryCatalog({
                         <div>{formatThaiDateTime(item.updatedAt)}</div>
                         <div>โดย {item.updatedBy}</div>
                       </td>
-                      <td className="py-2.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => onOpenAuditModal(item)}
-                            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"
-                            title="สแกน/ตรวจนับ"
-                          >
-                            <QrCode className="w-4 h-4 text-orange-600" />
-                          </button>
-                          <button
-                            onClick={() => onOpenPrintModal(item)}
-                            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"
-                            title="พิมพ์ QR Code"
-                          >
-                            <Printer className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => onOpenEditModal(item)}
-                            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"
-                            title="แก้ไข"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => onDeleteItem(item.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-600 rounded"
-                            title="ลบ"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
+                      {!readOnly && (
+                        <td className="py-2.5 px-4 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => onOpenAuditModal(item)}
+                              className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"
+                              title="สแกน/ตรวจนับ"
+                            >
+                              <QrCode className="w-4 h-4 text-orange-600" />
+                            </button>
+                            <button
+                              onClick={() => onOpenPrintModal(item)}
+                              className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"
+                              title="พิมพ์ QR Code"
+                            >
+                              <Printer className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => onOpenEditModal(item)}
+                              className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"
+                              title="แก้ไข"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => onDeleteItem(item.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-600 rounded"
+                              title="ลบ"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

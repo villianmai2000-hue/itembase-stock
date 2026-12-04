@@ -31,6 +31,7 @@ export default function ToolStatusModal({
   onClose,
   tool,
   initialTab = 'status', // 'status' | 'history'
+  readOnly = false,
   allTools = [],
   locations = [],
   teamMembers = [],
@@ -39,9 +40,9 @@ export default function ToolStatusModal({
   onDeleteHistoryEntry
 }) {
   const todayStr = new Date().toISOString().slice(0, 10);
-  const canDeleteHistory = (currentUser || '').replace(/\s+/g, ' ').trim() === 'ยุทธการ คำกลอน';
+  const canDeleteHistory = !readOnly && (currentUser || '').replace(/\s+/g, ' ').trim() === 'ยุทธการ คำกลอน';
 
-  const [activeTab, setActiveTab] = useState(initialTab);
+  const [activeTab, setActiveTab] = useState(readOnly ? 'history' : initialTab);
   const [deletingHistoryId, setDeletingHistoryId] = useState(null);
   const [targetStatus, setTargetStatus] = useState('usable');
   const [location, setLocation] = useState('');
@@ -73,7 +74,7 @@ export default function ToolStatusModal({
 
   useEffect(() => {
     if (!isOpen || !tool) return;
-    setActiveTab(initialTab || 'status');
+    setActiveTab(readOnly ? 'history' : (initialTab || 'status'));
 
     // Suggest logical next status by default
     let suggested = tool.status || 'usable';
@@ -94,7 +95,7 @@ export default function ToolStatusModal({
     setActualRepairCost(tool.repairEstimatedCost || '');
     setNote('');
     setError('');
-  }, [isOpen, tool?.id, initialTab]);
+  }, [isOpen, tool?.id, initialTab, readOnly]);
 
   if (!isOpen || !tool) return null;
 
@@ -160,7 +161,7 @@ export default function ToolStatusModal({
           <div>
             <h2 className="text-base sm:text-lg font-bold flex items-center gap-2">
               <Wrench className="w-5 h-5 text-orange-400" />
-              <span>จัดการสถานะ & ประวัติซ่อมเครื่องมือ</span>
+              <span>{readOnly ? 'ประวัติการซ่อม & สถานะเครื่องมือ' : 'จัดการสถานะ & ประวัติซ่อมเครื่องมือ'}</span>
             </h2>
             <p className="text-xs text-slate-400">
               [{tool.id}] {tool.toolType} • {tool.name}
@@ -211,23 +212,25 @@ export default function ToolStatusModal({
 
         {/* Inner Tabs */}
         <div className="px-5 pt-3 bg-white border-b border-slate-200 flex gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('status')}
-            className={`px-3.5 py-2 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
-              activeTab === 'status'
-                ? 'border-orange-500 text-orange-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Wrench className="w-3.5 h-3.5" />
-            <span>เปลี่ยนสถานะเครื่องมือ</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('status')}
+              className={`px-3.5 py-2 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
+                activeTab === 'status'
+                  ? 'border-orange-500 text-orange-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>เปลี่ยนสถานะเครื่องมือ</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('history')}
             className={`px-3.5 py-2 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
-              activeTab === 'history'
+              (readOnly || activeTab === 'history')
                 ? 'border-orange-500 text-orange-600'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
@@ -239,7 +242,7 @@ export default function ToolStatusModal({
 
         {/* Body */}
         <div className="p-5 overflow-y-auto flex-1">
-          {activeTab === 'status' ? (
+          {!readOnly && activeTab === 'status' ? (
             <form onSubmit={handleSubmit} noValidate className="space-y-4">
               {error && (
                 <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs font-medium rounded-xl flex items-center gap-2">

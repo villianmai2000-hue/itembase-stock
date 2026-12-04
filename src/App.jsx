@@ -13,7 +13,7 @@ import LogsPage from './components/LogsPage';
 import SettingsPage from './components/SettingsPage';
 import LoginPage from './components/LoginPage';
 import MobileShareModal from './components/MobileShareModal';
-import { CheckCircle2, AlertCircle, Info, QrCode, Plus } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Info, QrCode, Plus, Eye, LogIn } from 'lucide-react';
 
 export default function App() {
   // Authentication State (ItemBase User Session)
@@ -26,9 +26,18 @@ export default function App() {
     }
   });
 
-  // Navigation – persist active tab across page reloads
+  // Navigation – persist active tab across page reloads (guests default to 'catalog')
   const [activeTab, setActiveTab] = useState(() => {
-    try { return localStorage.getItem('itembase_tab') || 'tasks'; } catch { return 'tasks'; }
+    try {
+      const savedUser = localStorage.getItem('itembase_user');
+      const savedTab = localStorage.getItem('itembase_tab');
+      if (!savedUser) {
+        return ['catalog', 'tools', 'logs'].includes(savedTab) ? savedTab : 'catalog';
+      }
+      return savedTab || 'catalog';
+    } catch {
+      return 'catalog';
+    }
   });
   const switchTab = (tab) => {
     setActiveTab(tab);
@@ -107,22 +116,32 @@ export default function App() {
   const [dbStatus, setDbStatus] = useState({ isCloud: false, persistent: false, mode: 'local_file' });
   const [restoreCandidate, setRestoreCandidate] = useState(null);
 
-  // Active User (Strictly authenticated user from login)
-  const [currentUser, setCurrentUser] = useState(() => authUser ? authUser.name : 'ยุทธการ คำกลอน');
+  // Active User (Empty string when viewing as guest; strictly set only after login)
+  const [currentUser, setCurrentUser] = useState(() => (authUser ? authUser.name : ''));
+  const isLoggedIn = Boolean(authUser);
+
+  // Settings & admin privileges strictly reserved for ยุทธการ คำกลอน only
+  const isAdmin = Boolean(
+    authUser && (
+      (authUser.name || '').replace(/\s+/g, ' ').trim() === 'ยุทธการ คำกลอน' ||
+      authUser.id === 'TM-01'
+    )
+  );
 
   useEffect(() => {
-    if (authUser) {
-      setCurrentUser(authUser.name);
-    }
+    setCurrentUser(authUser ? authUser.name : '');
   }, [authUser]);
 
-  const isAdmin = Boolean(
-    authUser?.isAdmin || 
-    (currentUser && currentUser.replace(/\s+/g, ' ').trim() === 'ยุทธการ คำกลอน') ||
-    (authUser?.name && authUser.name.replace(/\s+/g, ' ').trim() === 'ยุทธการ คำกลอน') ||
-    authUser?.role === 'admin' || 
-    authUser?.id === 'TM-01'
-  );
+  // Enforce allowed tabs per role so guests/non-admins can never stay on restricted tabs
+  useEffect(() => {
+    if (!authUser && !['catalog', 'tools', 'logs'].includes(activeTab)) {
+      setActiveTab('catalog');
+    } else if (authUser && !isAdmin && activeTab === 'settings') {
+      setActiveTab('catalog');
+    }
+  }, [authUser, isAdmin, activeTab]);
+
+  const authHeader = () => (currentUser ? { 'x-user-name': encodeURIComponent(currentUser) } : {});
 
   // Save offline mirror to browser localStorage
   const saveOfflineSnapshot = (currentItems, currentLogs) => {
@@ -181,6 +200,7 @@ export default function App() {
   const [printSource, setPrintSource] = useState('items'); // 'items' | 'tools'
 
   const [isMobileShareOpen, setIsMobileShareOpen] = useState(false);
+  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
   // Toast notification
   const [toast, setToast] = useState(null);
@@ -194,18 +214,22 @@ export default function App() {
   const handleLoginSuccess = (userSession) => {
     setAuthUser(userSession);
     setCurrentUser(userSession.name);
+    setIsLoginModalOpen(false);
     localStorage.setItem('itembase_user', JSON.stringify(userSession));
     showToast(`ยินดีต้อนรับคุณ ${userSession.name} เข้าสู่ระบบ ItemBase`);
     loadData(userSession.name);
   };
 
-  // Logout handler
+  // Logout handler (returns to Guest read-only mode on catalog)
   const handleLogout = () => {
     if (!confirm('คุณต้องการออกจากระบบใช่หรือไม่?')) return;
     setAuthUser(null);
+    setCurrentUser('');
+    setActiveTab('catalog');
     localStorage.removeItem('itembase_user');
-    try { localStorage.removeItem('itembase_tab'); } catch {}
-    showToast('ออกจากระบบเรียบร้อยแล้ว');
+    try { localStorage.setItem('itembase_tab', 'catalog'); } catch {}
+    showToast('ออกจากระบบแล้ว (กลับมาสู่โหมดผู้ชม)');
+    loadData('');
   };
 
   // Fetch initial or background data with fast timeout & offline cache guarantee
@@ -342,7 +366,7 @@ export default function App() {
       showToast('กำลังกู้คืนข้อมูลล่าสุดขึ้นเซิร์ฟเวอร์...');
       const res = await fetch('/api/items/sync', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({
           items: restoreCandidate.items,
           logs: restoreCandidate.logs || []
@@ -380,7 +404,7 @@ export default function App() {
 
       const res = await fetch(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({ ...taskData, user: currentUser })
       });
 
@@ -406,7 +430,7 @@ export default function App() {
   const handleDeleteTask = async (taskId) => {
     if (!confirm('คุณต้องการลบงานนี้ใช่หรือไม่?')) return;
     try {
-      const res = await fetch(`/api/tasks/${taskId}`, { method: 'DELETE' });
+      const res = await fetch(`/api/tasks/${taskId}`, { method: 'DELETE', headers: authHeader() });
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || 'ลบงานไม่สำเร็จ');
       showToast('ลบงานเรียบร้อย');
@@ -420,8 +444,8 @@ export default function App() {
     try {
       const res = await fetch(`/api/tasks/${taskId}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus })
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
+        body: JSON.stringify({ status: newStatus, user: currentUser })
       });
       if (!res.ok) throw new Error('อัปเดตสถานะงานไม่สำเร็จ');
       loadData();
@@ -435,7 +459,7 @@ export default function App() {
     try {
       const res = await fetch(`/api/tasks/${taskId}/issue-materials`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({ materialIndex, user: currentUser })
       });
       const result = await res.json();
@@ -453,7 +477,7 @@ export default function App() {
     try {
       const res = await fetch(`/api/tasks/${taskId}/return-materials`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({ materialIndex, returnQty, user: currentUser, note })
       });
       const result = await res.json();
@@ -518,7 +542,7 @@ export default function App() {
       const hasFiles = formData.imageFiles && formData.imageFiles.length > 0;
 
       let bodyData;
-      let headers = {};
+      let headers = { ...authHeader() };
 
       if (hasFiles) {
         const data = new FormData();
@@ -589,7 +613,7 @@ export default function App() {
     // Optimistic delete from UI
     setItems(prev => prev.filter(i => i.id.toLowerCase() !== itemId.toLowerCase()));
     try {
-      const res = await fetch(`/api/items/${itemId}`, { method: 'DELETE' });
+      const res = await fetch(`/api/items/${itemId}`, { method: 'DELETE', headers: authHeader() });
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || 'ลบรายการไม่สำเร็จ');
       showToast('ลบรายการพัสดุเรียบร้อย');
@@ -622,7 +646,7 @@ export default function App() {
     try {
       const res = await fetch(`/api/items/${itemId}/audit`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({ actualQuantity: count, location: newLocation, user: currentUser, note, gps })
       });
       const result = await res.json();
@@ -669,7 +693,7 @@ export default function App() {
     try {
       const res = await fetch(`/api/items/${itemId}/transaction`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({ type, amount, targetLocation, user: currentUser, note, gps })
       });
       const result = await res.json();
@@ -708,7 +732,7 @@ export default function App() {
       const hasFiles = formData.imageFiles && formData.imageFiles.length > 0;
 
       let bodyData;
-      let headers = {};
+      let headers = { ...authHeader() };
 
       if (hasFiles) {
         const data = new FormData();
@@ -778,7 +802,7 @@ export default function App() {
     try {
       const res = await fetch(`/api/tools/${toolId}/status`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
         body: JSON.stringify({ ...payload, user: currentUser })
       });
       const result = await res.json();
@@ -820,7 +844,7 @@ export default function App() {
     if (!confirm('คุณต้องการลบรายการเครื่องมือช่างนี้ออกจากทะเบียนใช่หรือไม่?')) return;
     setTools(prev => prev.filter(t => t.id.toLowerCase() !== toolId.toLowerCase()));
     try {
-      const res = await fetch(`/api/tools/${toolId}`, { method: 'DELETE' });
+      const res = await fetch(`/api/tools/${toolId}`, { method: 'DELETE', headers: authHeader() });
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || 'ลบรายการไม่สำเร็จ');
       showToast('ลบรายการเครื่องมือช่างเรียบร้อยแล้ว');
@@ -1081,9 +1105,8 @@ export default function App() {
   const lowStockCount = items.filter(i => i.quantity <= i.minStock).length;
   const toolsAlertCount = tools.filter(t => t.status === 'in_repair' || t.status === 'broken').length;
 
-
-  // If user is not authenticated, display the Login Wall
-  if (!authUser) {
+  // If Guest clicked "เข้าสู่ระบบ", show the Login screen (with back button to Guest mode)
+  if (!authUser && isLoginModalOpen) {
     return (
       <>
         {toast && (
@@ -1097,7 +1120,8 @@ export default function App() {
           </div>
         )}
         <LoginPage 
-          onLoginSuccess={handleLoginSuccess} 
+          onLoginSuccess={handleLoginSuccess}
+          onClose={() => setIsLoginModalOpen(false)}
           teamMembers={teamMembers} 
           openMobileShareModal={() => setIsMobileShareOpen(true)} 
           branding={branding}
@@ -1131,6 +1155,7 @@ export default function App() {
         setActiveTab={switchTab}
         currentUser={currentUser}
         authUser={authUser}
+        onOpenLogin={() => setIsLoginModalOpen(true)}
         onLogout={handleLogout}
         lowStockCount={lowStockCount}
         toolsAlertCount={toolsAlertCount}
@@ -1141,6 +1166,7 @@ export default function App() {
         onRefresh={handleManualRefresh}
         isRefreshing={isRefreshing}
         openAddModal={() => {
+          if (!isLoggedIn) return;
           if (activeTab === 'tools') {
             setToolToEdit(null);
             setToolDuplicateSource(null);
@@ -1151,14 +1177,36 @@ export default function App() {
           }
         }}
         openScanModal={() => {
+          if (!isLoggedIn) return;
           setPreselectedItemForScan(null);
           setIsScanModalOpen(true);
         }}
         openMobileShareModal={() => setIsMobileShareOpen(true)}
       />
 
-      {/* Auto-Restore Banner when offline snapshot has newer edits than server */}
-      {restoreCandidate && (
+      {/* Guest Read-Only Info Bar */}
+      {!isLoggedIn && (
+        <div className="bg-slate-800/95 border-b border-slate-700 text-slate-200 px-4 py-2 text-xs">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Eye className="w-4 h-4 text-sky-400 shrink-0" />
+              <span>
+                <strong className="text-white">โหมดผู้ชม (ดูข้อมูลอย่างเดียว):</strong> สามารถดูคลังวัสดุอุปกรณ์, เครื่องมือช่าง และประวัติเบิก-คืนได้
+              </span>
+            </div>
+            <button
+              onClick={() => setIsLoginModalOpen(true)}
+              className="inline-flex items-center gap-1.5 bg-orange-600 hover:bg-orange-500 text-white font-bold px-3 py-1 rounded-lg transition text-[11px] shrink-0"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>เข้าสู่ระบบ (เฉพาะพนักงานในระบบ)</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Auto-Restore Banner when offline snapshot has newer edits than server (logged-in only) */}
+      {isLoggedIn && restoreCandidate && (
         <div className="bg-gradient-to-r from-amber-600 to-orange-600 text-white px-4 py-3 shadow-lg flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm font-medium z-30 animate-pulse">
           <div className="flex items-center gap-2">
             <span className="text-lg">⚡</span>
@@ -1193,7 +1241,7 @@ export default function App() {
           </div>
         ) : (
           <>
-            {activeTab === 'tasks' && (
+            {isLoggedIn && activeTab === 'tasks' && (
               <TaskBoard
                 tasks={tasks}
                 items={items}
@@ -1222,21 +1270,26 @@ export default function App() {
                 items={items}
                 categories={categories}
                 locations={locations}
+                readOnly={!isLoggedIn}
                 onOpenAddModal={() => {
+                  if (!isLoggedIn) return;
                   setItemToEdit(null);
                   setIsAddModalOpen(true);
                 }}
                 onOpenEditModal={(item) => {
+                  if (!isLoggedIn) return;
                   setItemToEdit(item);
                   setIsAddModalOpen(true);
                 }}
                 onDeleteItem={handleDeleteItem}
                 onOpenPrintModal={(item) => {
+                  if (!isLoggedIn) return;
                   setPrintSource('items');
                   setSingleItemForPrint(item);
                   setIsPrintModalOpen(true);
                 }}
                 onOpenAuditModal={(item) => {
+                  if (!isLoggedIn) return;
                   setPreselectedItemForScan(item);
                   setIsScanModalOpen(true);
                 }}
@@ -1250,28 +1303,33 @@ export default function App() {
               <ToolsCatalog
                 tools={tools}
                 locations={locations}
+                readOnly={!isLoggedIn}
                 onOpenAddTool={() => {
+                  if (!isLoggedIn) return;
                   setToolToEdit(null);
                   setToolDuplicateSource(null);
                   setIsAddToolModalOpen(true);
                 }}
                 onOpenEditTool={(tool) => {
+                  if (!isLoggedIn) return;
                   setToolToEdit(tool);
                   setToolDuplicateSource(null);
                   setIsAddToolModalOpen(true);
                 }}
                 onDuplicateTool={(tool) => {
+                  if (!isLoggedIn) return;
                   setToolToEdit(null);
                   setToolDuplicateSource(tool);
                   setIsAddToolModalOpen(true);
                 }}
                 onOpenStatusModal={(tool, tab = 'status') => {
                   setToolForStatus(tool);
-                  setToolStatusInitialTab(tab);
+                  setToolStatusInitialTab(isLoggedIn ? tab : 'history');
                   setIsToolStatusModalOpen(true);
                 }}
                 onDeleteTool={handleDeleteTool}
                 onOpenPrintModal={(tool) => {
+                  if (!isLoggedIn) return;
                   setPrintSource('tools');
                   setSingleItemForPrint(tool);
                   setIsPrintModalOpen(true);
@@ -1285,6 +1343,7 @@ export default function App() {
                 items={items}
                 currentUser={currentUser}
                 onDeleteLog={async (logId) => {
+                  if (!isAdmin) return;
                   try {
                     const res = await fetch(`/api/logs/${logId}`, {
                       method: 'DELETE',
@@ -1301,7 +1360,7 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'settings' && (
+            {isAdmin && activeTab === 'settings' && (
               <SettingsPage
                 teamMembers={teamMembers}
                 locations={locations}
@@ -1325,56 +1384,91 @@ export default function App() {
         )}
       </main>
 
-      {/* MODALS */}
+      {/* MODALS (Write modals mounted ONLY when logged in) */}
+      {isLoggedIn && (
+        <>
+          {/* Task Modal (Create / Edit Task & Requisition) */}
+          <TaskModal
+            isOpen={isTaskModalOpen}
+            onClose={() => {
+              setIsTaskModalOpen(false);
+              setTaskToEdit(null);
+            }}
+            onSave={handleSaveTask}
+            taskToEdit={taskToEdit}
+            teamMembers={teamMembers}
+            items={items}
+          />
 
-      {/* Task Modal (Create / Edit Task & Requisition) */}
-      <TaskModal
-        isOpen={isTaskModalOpen}
-        onClose={() => {
-          setIsTaskModalOpen(false);
-          setTaskToEdit(null);
-        }}
-        onSave={handleSaveTask}
-        taskToEdit={taskToEdit}
-        teamMembers={teamMembers}
-        items={items}
-      />
+          {/* Add / Edit Item Modal (With Photo & Live QR Generation) */}
+          <AddItemModal
+            isOpen={isAddModalOpen}
+            onClose={() => {
+              if (!isSavingItem) { setIsAddModalOpen(false); setItemToEdit(null); }
+            }}
+            onSave={handleSaveItem}
+            isSaving={isSavingItem}
+            itemToEdit={itemToEdit}
+            categories={categories}
+            locations={locations}
+            currentUser={currentUser}
+          />
 
-      {/* Add / Edit Item Modal (With Photo & Live QR Generation) */}
-      <AddItemModal
-        isOpen={isAddModalOpen}
-        onClose={() => {
-          if (!isSavingItem) { setIsAddModalOpen(false); setItemToEdit(null); }
-        }}
-        onSave={handleSaveItem}
-        isSaving={isSavingItem}
-        itemToEdit={itemToEdit}
-        categories={categories}
-        locations={locations}
-        currentUser={currentUser}
-      />
+          {/* Add / Edit / Duplicate Tool Modal */}
+          <AddToolModal
+            isOpen={isAddToolModalOpen}
+            onClose={() => {
+              if (!isSavingTool) {
+                setIsAddToolModalOpen(false);
+                setToolToEdit(null);
+                setToolDuplicateSource(null);
+              }
+            }}
+            onSave={handleSaveTool}
+            isSaving={isSavingTool}
+            toolToEdit={toolToEdit}
+            duplicateSource={toolDuplicateSource}
+            allTools={tools}
+            locations={locations}
+            teamMembers={teamMembers}
+            currentUser={currentUser}
+          />
 
-      {/* Add / Edit / Duplicate Tool Modal */}
-      <AddToolModal
-        isOpen={isAddToolModalOpen}
-        onClose={() => {
-          if (!isSavingTool) {
-            setIsAddToolModalOpen(false);
-            setToolToEdit(null);
-            setToolDuplicateSource(null);
-          }
-        }}
-        onSave={handleSaveTool}
-        isSaving={isSavingTool}
-        toolToEdit={toolToEdit}
-        duplicateSource={toolDuplicateSource}
-        allTools={tools}
-        locations={locations}
-        teamMembers={teamMembers}
-        currentUser={currentUser}
-      />
+          {/* QR Scanner & Check-in Modal (Audit, In, Out, Move, and Tools) */}
+          <QRScannerModal
+            isOpen={isScanModalOpen}
+            onClose={() => {
+              setIsScanModalOpen(false);
+              setPreselectedItemForScan(null);
+            }}
+            items={items}
+            tools={tools}
+            locations={locations}
+            currentUser={currentUser}
+            onUpdateAudit={handleUpdateAudit}
+            onTransaction={handleTransaction}
+            onSelectToolForStatus={(tool) => {
+              setToolForStatus(tool);
+              setToolStatusInitialTab('status');
+              setIsToolStatusModalOpen(true);
+            }}
+            preselectedItem={preselectedItemForScan}
+          />
 
-      {/* Quick Tool Status & Repair History Modal */}
+          {/* Print QR Sticker Modal */}
+          <QRPrintModal
+            isOpen={isPrintModalOpen}
+            onClose={() => {
+              setIsPrintModalOpen(false);
+              setSingleItemForPrint(null);
+            }}
+            items={printSource === 'tools' ? tools : items}
+            singleItem={singleItemForPrint}
+          />
+        </>
+      )}
+
+      {/* Quick Tool Status & Repair History Modal (Read-only history for Guests, full for Logged-in) */}
       <ToolStatusModal
         isOpen={isToolStatusModalOpen}
         onClose={() => {
@@ -1382,45 +1476,14 @@ export default function App() {
           setToolForStatus(null);
         }}
         tool={toolForStatus ? (tools.find(t => t.id === toolForStatus.id) || toolForStatus) : null}
-        initialTab={toolStatusInitialTab}
+        initialTab={isLoggedIn ? toolStatusInitialTab : 'history'}
+        readOnly={!isLoggedIn}
         allTools={tools}
         locations={locations}
         teamMembers={teamMembers}
         currentUser={currentUser}
         onUpdateStatus={handleUpdateToolStatus}
         onDeleteHistoryEntry={handleDeleteToolHistory}
-      />
-
-      {/* QR Scanner & Check-in Modal (Audit, In, Out, Move, and Tools) */}
-      <QRScannerModal
-        isOpen={isScanModalOpen}
-        onClose={() => {
-          setIsScanModalOpen(false);
-          setPreselectedItemForScan(null);
-        }}
-        items={items}
-        tools={tools}
-        locations={locations}
-        currentUser={currentUser}
-        onUpdateAudit={handleUpdateAudit}
-        onTransaction={handleTransaction}
-        onSelectToolForStatus={(tool) => {
-          setToolForStatus(tool);
-          setToolStatusInitialTab('status');
-          setIsToolStatusModalOpen(true);
-        }}
-        preselectedItem={preselectedItemForScan}
-      />
-
-      {/* Print QR Sticker Modal */}
-      <QRPrintModal
-        isOpen={isPrintModalOpen}
-        onClose={() => {
-          setIsPrintModalOpen(false);
-          setSingleItemForPrint(null);
-        }}
-        items={printSource === 'tools' ? tools : items}
-        singleItem={singleItemForPrint}
       />
 
       {/* Mobile / Tablet Link & QR Share Modal */}

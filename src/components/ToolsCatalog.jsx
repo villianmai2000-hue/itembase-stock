@@ -37,6 +37,7 @@ import ImageGallery from './ImageGallery';
 export default function ToolsCatalog({
   tools = [],
   locations = [],
+  readOnly = false,
   onOpenAddTool,
   onOpenEditTool,
   onDuplicateTool,
@@ -207,25 +208,27 @@ export default function ToolsCatalog({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {tools.length > 0 && (
+        {!readOnly && (
+          <div className="flex flex-wrap items-center gap-2">
+            {tools.length > 0 && (
+              <button
+                onClick={() => onOpenPrintModal(null)}
+                className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold px-3 py-2 rounded-xl transition border border-slate-300"
+                title="พิมพ์สติ๊กเกอร์ QR เครื่องมือทั้งหมด"
+              >
+                <Printer className="w-4 h-4" />
+                <span>พิมพ์ QR เครื่องมือ</span>
+              </button>
+            )}
             <button
-              onClick={() => onOpenPrintModal(null)}
-              className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold px-3 py-2 rounded-xl transition border border-slate-300"
-              title="พิมพ์สติ๊กเกอร์ QR เครื่องมือทั้งหมด"
+              onClick={onOpenAddTool}
+              className="flex items-center gap-1.5 bg-orange-600 hover:bg-orange-500 text-white text-xs sm:text-sm font-semibold px-4 py-2 rounded-xl shadow-md shadow-orange-600/20 transition transform active:scale-95"
             >
-              <Printer className="w-4 h-4" />
-              <span>พิมพ์ QR เครื่องมือ</span>
+              <Plus className="w-4 h-4" />
+              <span>ลงทะเบียนเครื่องมือใหม่</span>
             </button>
-          )}
-          <button
-            onClick={onOpenAddTool}
-            className="flex items-center gap-1.5 bg-orange-600 hover:bg-orange-500 text-white text-xs sm:text-sm font-semibold px-4 py-2 rounded-xl shadow-md shadow-orange-600/20 transition transform active:scale-95"
-          >
-            <Plus className="w-4 h-4" />
-            <span>ลงทะเบียนเครื่องมือใหม่</span>
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* TOOL GROUP SELECTOR (แสดงหมวดประเภทเครื่องมือ เช่น สว่านทั้งหมด 3 ตัว: ใช้ได้ 1 | ส่งซ่อม 1 | เสีย 1) */}
@@ -454,8 +457,8 @@ export default function ToolsCatalog({
           </h3>
           <p className="text-xs text-slate-400 max-w-md mx-auto mb-4">
             {tools.length === 0
-              ? 'เริ่มลงทะเบียนเครื่องมือช่างรายตัว เช่น สว่าน #1 (ใช้งานได้), สว่าน #2 (ส่งซ่อม), สว่าน #3 (เสียยังไม่ซ่อม) เพื่อแยกสถานะและติดตามได้ชัดเจน'
-              : 'ลองกด "ล้างตัวกรองทั้งหมด" หรือกดเพิ่มเครื่องมือใหม่เข้าสู่ระบบ'}
+              ? (readOnly ? 'ยังไม่มีรายการเครื่องมือช่างในระบบ' : 'เริ่มลงทะเบียนเครื่องมือช่างรายตัว เช่น สว่าน #1 (ใช้งานได้), สว่าน #2 (ส่งซ่อม), สว่าน #3 (เสียยังไม่ซ่อม) เพื่อแยกสถานะและติดตามได้ชัดเจน')
+              : 'ลองกด "ล้างตัวกรองทั้งหมด" เพื่อดูรายการเครื่องมือทั้งหมด'}
           </p>
           <div className="flex items-center justify-center gap-2">
             {hasActiveFilters && (
@@ -466,13 +469,15 @@ export default function ToolsCatalog({
                 <span>ล้างตัวกรอง</span>
               </button>
             )}
-            <button
-              onClick={onOpenAddTool}
-              className="inline-flex items-center gap-2 bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow"
-            >
-              <Plus className="w-4 h-4" />
-              <span>ลงทะเบียนเครื่องมือใหม่</span>
-            </button>
+            {!readOnly && (
+              <button
+                onClick={onOpenAddTool}
+                className="inline-flex items-center gap-2 bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow"
+              >
+                <Plus className="w-4 h-4" />
+                <span>ลงทะเบียนเครื่องมือใหม่</span>
+              </button>
+            )}
           </div>
         </div>
       ) : viewMode === 'grid' ? (
@@ -671,25 +676,27 @@ export default function ToolsCatalog({
                       <span>โดย: {tool.updatedBy}</span>
                     </div>
 
-                    {/* Primary Buttons */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        onClick={() => onOpenStatusModal(tool, 'status')}
-                        className="flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2 px-2.5 rounded-lg transition active:scale-95"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5 text-orange-400" />
-                        <span>เปลี่ยนสถานะ</span>
-                      </button>
+                    {/* Primary Buttons (Logged-in members only) */}
+                    {!readOnly && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          onClick={() => onOpenStatusModal(tool, 'status')}
+                          className="flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2 px-2.5 rounded-lg transition active:scale-95"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 text-orange-400" />
+                          <span>เปลี่ยนสถานะ</span>
+                        </button>
 
-                      <button
-                        onClick={() => onDuplicateTool(tool)}
-                        className="flex items-center justify-center gap-1.5 bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-semibold py-2 px-2.5 rounded-lg transition border border-orange-200 active:scale-95"
-                        title="เพิ่มเครื่องรุ่นเดียวกันอีก 1 ตัว (คัดลอกชื่อ รูป ประเภท ให้อัตโนมัติ)"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>+ เพิ่มรุ่นเดียวกัน</span>
-                      </button>
-                    </div>
+                        <button
+                          onClick={() => onDuplicateTool(tool)}
+                          className="flex items-center justify-center gap-1.5 bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-semibold py-2 px-2.5 rounded-lg transition border border-orange-200 active:scale-95"
+                          title="เพิ่มเครื่องรุ่นเดียวกันอีก 1 ตัว (คัดลอกชื่อ รูป ประเภท ให้อัตโนมัติ)"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>+ เพิ่มรุ่นเดียวกัน</span>
+                        </button>
+                      </div>
+                    )}
 
                     {/* Secondary Actions */}
                     <div className="flex items-center justify-between text-xs pt-0.5">
@@ -701,29 +708,31 @@ export default function ToolsCatalog({
                         <span>ประวัติ ({historyCount})</span>
                       </button>
 
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => onOpenPrintModal(tool)}
-                          className="text-slate-400 hover:text-slate-800 p-1"
-                          title="พิมพ์สติ๊กเกอร์ QR เครื่องนี้"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => onOpenEditTool(tool)}
-                          className="text-slate-400 hover:text-orange-600 p-1"
-                          title="แก้ไขข้อมูล"
-                        >
-                          <Edit className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => onDeleteTool(tool.id)}
-                          className="text-slate-400 hover:text-red-600 p-1"
-                          title="ลบเครื่องมือนี้"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      {!readOnly && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => onOpenPrintModal(tool)}
+                            className="text-slate-400 hover:text-slate-800 p-1"
+                            title="พิมพ์สติ๊กเกอร์ QR เครื่องนี้"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => onOpenEditTool(tool)}
+                            className="text-slate-400 hover:text-orange-600 p-1"
+                            title="แก้ไขข้อมูล"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => onDeleteTool(tool.id)}
+                            className="text-slate-400 hover:text-red-600 p-1"
+                            title="ลบเครื่องมือนี้"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -744,7 +753,7 @@ export default function ToolsCatalog({
                   <th className="py-3 px-4">สถานะ</th>
                   <th className="py-3 px-4">รายละเอียด (ร้านซ่อม / ผู้เบิก / อาการ)</th>
                   <th className="py-3 px-4">สถานที่</th>
-                  <th className="py-3 px-4 text-right">จัดการ</th>
+                  <th className="py-3 px-4 text-right">{readOnly ? 'ประวัติ' : 'จัดการ'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-xs">
@@ -808,43 +817,53 @@ export default function ToolsCatalog({
                         </div>
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1">
+                        {readOnly ? (
                           <button
-                            onClick={() => onOpenStatusModal(tool, 'status')}
-                            className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-white rounded text-[11px] font-semibold"
-                            title="เปลี่ยนสถานะ / แจ้งซ่อม"
+                            onClick={() => onOpenStatusModal(tool, 'history')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[11px] font-semibold"
                           >
-                            เปลี่ยนสถานะ
+                            <History className="w-3.5 h-3.5" />
+                            <span>ดูประวัติ ({Array.isArray(tool.history) ? tool.history.length : 0})</span>
                           </button>
-                          <button
-                            onClick={() => onDuplicateTool(tool)}
-                            className="p-1.5 text-orange-600 hover:bg-orange-50 rounded"
-                            title="+ เพิ่มอีกตัวรุ่นเดียวกัน"
-                          >
-                            <Copy className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => onOpenPrintModal(tool)}
-                            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"
-                            title="พิมพ์ QR"
-                          >
-                            <Printer className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => onOpenEditTool(tool)}
-                            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"
-                            title="แก้ไข"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => onDeleteTool(tool.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-600 rounded"
-                            title="ลบ"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                        ) : (
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              onClick={() => onOpenStatusModal(tool, 'status')}
+                              className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-white rounded text-[11px] font-semibold"
+                              title="เปลี่ยนสถานะ / แจ้งซ่อม"
+                            >
+                              เปลี่ยนสถานะ
+                            </button>
+                            <button
+                              onClick={() => onDuplicateTool(tool)}
+                              className="p-1.5 text-orange-600 hover:bg-orange-50 rounded"
+                              title="+ เพิ่มอีกตัวรุ่นเดียวกัน"
+                            >
+                              <Copy className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => onOpenPrintModal(tool)}
+                              className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"
+                              title="พิมพ์ QR"
+                            >
+                              <Printer className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => onOpenEditTool(tool)}
+                              className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"
+                              title="แก้ไข"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => onDeleteTool(tool.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-600 rounded"
+                              title="ลบ"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
